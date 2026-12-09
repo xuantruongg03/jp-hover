@@ -108,6 +108,10 @@
             <kbd>Esc</kbd>
             <span class="chip-label">Đóng popup</span>
           </div>
+          <div class="shortcut-chip">
+            <kbd>Alt+L</kbd>
+            <span class="chip-label">Phụ đề Audio</span>
+          </div>
         </div>
         <div style="font-size: 11px; color: #94a3b8; margin-top: 8px; line-height: 1.4;">
           <em>Để tránh chật chội, popup khi rê chuột chỉ hiển thị các phím tắt chính. Tất cả 8 phím tắt trên đều hoạt động tức thì mọi lúc!</em>
@@ -166,6 +170,100 @@
         </div>
         <div style="font-size: 11px; color: #94a3b8; margin-top: 6px;">
           <em>Mẹo: Khi xem video, bấm phím <strong>A</strong> để tua lại 3.5 giây nghe lại câu thoại.</em>
+        </div>
+      </section>
+
+      <!-- NEW: Local Whisper Live Audio Video Subtitles -->
+      <section class="section whisper-section">
+        <div class="section-header-row">
+          <h2 class="section-title">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 4px;"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg>
+            Phụ đề Âm thanh (Whisper Local)
+          </h2>
+          <button type="button" id="btn-test-whisper" class="preview-voice-btn" style="white-space:nowrap;flex-shrink:0;" title="Kiểm tra kết nối máy chủ Whisper cục bộ">
+            <span>Kiểm tra kết nối</span>
+          </button>
+        </div>
+
+        <div class="whisper-hero-card">
+          <button type="button" id="btn-toggle-live-caption" class="quick-action-btn btn-action-live-caption">
+            <span id="live-caption-btn-icon">🎙️</span>
+            <span id="live-caption-btn-text">Bật phụ đề âm thanh tab này (Alt+L)</span>
+          </button>
+          <div class="anki-status-row" style="margin-top: 6px;">
+            <span class="anki-status-label">Máy chủ Whisper:</span>
+            <span id="whisper-status-badge" class="anki-status-badge">⚪ Chưa kiểm tra</span>
+          </div>
+        </div>
+
+        <div class="whisper-config-box">
+          <div style="margin-bottom: 8px;">
+            <label class="anki-label" for="select-whisper-direction">Hướng nhận diện &amp; dịch:</label>
+            <div class="select-wrapper">
+              <select id="select-whisper-direction" class="custom-select" style="width: 100%;">
+                <option value="ja-vi" selected>🇯🇵 Nghe tiếng Nhật ➔ Dịch tiếng Việt (Học từ &amp; câu Nhật)</option>
+                <option value="vi-ja">🇻🇳 Nghe tiếng Việt ➔ Dịch tiếng Nhật (Học cách nói sang Nhật)</option>
+                <option value="auto">🔄 Tự động nhận diện Nhật ⇄ Việt</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="margin-bottom: 8px;">
+            <label class="anki-label" for="select-whisper-preset">Loại máy chủ Whisper cục bộ (localhost):</label>
+            <div class="select-wrapper">
+              <select id="select-whisper-preset" class="custom-select" style="width: 100%;">
+                <option value="openai" selected>faster-whisper-server / Speaches (Port 8000)</option>
+                <option value="whispercpp">whisper.cpp server (/inference - Port 8080)</option>
+                <option value="custom">Tùy chỉnh URL khác (localhost)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="anki-config-row">
+            <div class="anki-field">
+              <label class="anki-label" for="whisper-endpoint">Endpoint URL:</label>
+              <input type="text" id="whisper-endpoint" class="custom-api-input" value="http://127.0.0.1:8000/v1/audio/transcriptions" placeholder="http://127.0.0.1:8000/v1/audio/transcriptions">
+            </div>
+            <div class="anki-field">
+              <label class="anki-label" for="whisper-model">Model (tuỳ server):</label>
+              <input type="text" id="whisper-model" class="custom-api-input" value="Systran/faster-whisper-small" placeholder="Systran/faster-whisper-small">
+            </div>
+          </div>
+
+          <div class="options-list" style="margin-top: 8px;">
+            <label class="option-item">
+              <div class="option-label">
+                <span class="option-icon">あ</span>
+                <span>Hiện Furigana trực tiếp trên phụ đề video</span>
+              </div>
+              <input type="checkbox" id="opt-whisper-furigana" checked>
+            </label>
+            <label class="option-item">
+              <div class="option-label">
+                <span class="option-icon">⇄</span>
+                <span>Dịch song ngữ Nhật ⇄ Việt ngay trên video</span>
+              </div>
+              <input type="checkbox" id="opt-whisper-translate" checked>
+            </label>
+            <label class="option-item">
+              <div class="option-label">
+                <span class="option-icon">✨</span>
+                <span>Ưu tiên AI Engine để dịch câu phụ đề (nếu có key)</span>
+              </div>
+              <input type="checkbox" id="opt-whisper-ai-trans">
+            </label>
+          </div>
+
+          <details class="whisper-guide-details">
+            <summary>📖 Hướng dẫn chạy Whisper cục bộ miễn phí (100% Offline STT)</summary>
+            <div class="whisper-guide-body">
+              <p><strong>Cách 1 (Khuyên dùng - faster-whisper-server / Speaches):</strong></p>
+              <code>docker run -p 8000:8000 --rm ghcr.io/speaches-ai/speaches:latest-cpu</code>
+              <p style="margin-top: 5px;"><strong>Cách 2 (whisper.cpp nhẹ nhất, không cần Docker):</strong></p>
+              <code>whisper-server.exe -m ggml-small.bin --host 127.0.0.1 --port 8080</code>
+              <p style="margin-top: 4px; color: #94a3b8;">Model <strong>small</strong> hoặc <strong>base</strong> chạy nhanh trên CPU và nhận diện tốt cả tiếng Nhật &amp; tiếng Việt.</p>
+            </div>
+          </details>
         </div>
       </section>
 

@@ -51,7 +51,7 @@
     showLookupBtn: false,
     showPinBtn: true,
     showCloseBtn: true,
-    enableVisualHighlight: false,
+    enableVisualHighlight: true,
     enableOnlineFallback: true,
     enableSelectionTranslate: true,
     autoPlayAudio: false,
@@ -179,6 +179,15 @@
             if (qs.setEnabled) qs.setEnabled(nextEnabled);
           }
           syncSubtitleController();
+          if (!settings.enableVisualHighlight) {
+            hideVisualHighlight();
+          }
+          if (cardElem && cardElem.classList.contains('visible')) {
+            updateActionButtonsVisibility();
+            if (currentWordData) {
+              renderReadingDisplay(currentWordData.reading || currentWord || '');
+            }
+          }
           if (!nextEnabled) {
             hideAllPopups(true);
           }
@@ -192,8 +201,9 @@
           updateStarButtonState();
         }
         if (changes.jpCustomDictionary) {
-          if (typeof japaneseEngine !== 'undefined' && japaneseEngine && japaneseEngine.onlineCache) {
-            japaneseEngine.onlineCache.clear();
+          if (typeof japaneseEngine !== 'undefined' && japaneseEngine) {
+            if (japaneseEngine.onlineCache) japaneseEngine.onlineCache.clear();
+            if (japaneseEngine.clauseTokenCache) japaneseEngine.clauseTokenCache.clear();
           }
         }
       }
@@ -215,6 +225,19 @@
     }
   }
 
+  function getExtensionMountParent() {
+    return document.fullscreenElement || document.webkitFullscreenElement || document.body || document.documentElement;
+  }
+
+  function ensureExtensionHostMounted() {
+    const host = document.getElementById('jp-hover-extension-root');
+    if (!host) return;
+    const parent = getExtensionMountParent();
+    if (parent && host.parentNode !== parent) {
+      parent.appendChild(host);
+    }
+  }
+
   // 2. Khởi tạo Shadow DOM UI để cô lập hoàn toàn với trang web
   function initShadowDOM() {
     strokeModalOverlay = null;
@@ -226,7 +249,7 @@
       } catch (_) {}
     }
 
-    const parent = document.body || document.documentElement;
+    const parent = getExtensionMountParent();
     if (!parent || !(parent instanceof HTMLElement)) {
       return;
     }
@@ -636,11 +659,13 @@
     const pinBtn = cardElem.querySelector('#jp-pin-btn');
     const closeBtn = cardElem.querySelector('#jp-close-btn');
 
-    if (ankiBtn) ankiBtn.style.display = settings.showAnkiBtn ? 'inline-flex' : 'none';
+    const aiBtn = cardElem ? cardElem.querySelector('#jp-ai-btn') : null;
+    if (ankiBtn) ankiBtn.style.display = (settings.ankiEnabled !== false && settings.showAnkiBtn) ? 'inline-flex' : 'none';
     if (copyBtn) copyBtn.style.display = settings.showCopyBtn ? 'inline-flex' : 'none';
     if (lookupBtn) lookupBtn.style.display = settings.showLookupBtn ? 'inline-flex' : 'none';
     if (pinBtn) pinBtn.style.display = settings.showPinBtn !== false ? 'inline-flex' : 'none';
     if (closeBtn) closeBtn.style.display = settings.showCloseBtn !== false ? 'inline-flex' : 'none';
+    if (aiBtn) aiBtn.style.display = settings.aiEnableWordExplain !== false ? 'inline-flex' : 'none';
   }
 
   // Sao chép từ vựng hiện tại (Click vào từ hoặc Phím C)
@@ -768,6 +793,49 @@
     return currentReading || currentWord || '';
   }
 
+  function renderReadingDisplay(rawReading) {
+    if (!cardElem) return;
+    const readingElem = cardElem.querySelector('#jp-reading');
+    const kataElem = cardElem.querySelector('#jp-reading-kata');
+    if (!readingElem) return;
+
+    const cleanRaw = rawReading || '';
+    const hiraReading = typeof katakanaToHiragana === 'function' ? katakanaToHiragana(cleanRaw) : cleanRaw;
+    const kataReading = typeof hiraganaToKatakana === 'function' ? hiraganaToKatakana(hiraReading) : '';
+    const primaryHira = hiraReading || cleanRaw;
+    const showKataExtra = settings.showKatakana === true;
+
+    if (settings.showReading !== false && primaryHira) {
+      if (settings.readingFormat === 'katakana') {
+        readingElem.textContent = kataReading || cleanRaw;
+        readingElem.style.display = 'inline';
+        if (kataElem) kataElem.style.display = 'none';
+      } else if (settings.readingFormat === 'both' || showKataExtra) {
+        readingElem.textContent = primaryHira;
+        readingElem.style.display = 'inline';
+        if (kataElem && kataReading && kataReading !== primaryHira) {
+          kataElem.textContent = `(${kataReading})`;
+          kataElem.style.display = 'inline';
+        } else if (kataElem) {
+          kataElem.style.display = 'none';
+        }
+      } else {
+        readingElem.textContent = primaryHira;
+        readingElem.style.display = 'inline';
+        if (kataElem) kataElem.style.display = 'none';
+      }
+    } else if (showKataExtra && kataReading) {
+      readingElem.style.display = 'none';
+      if (kataElem) {
+        kataElem.textContent = kataReading;
+        kataElem.style.display = 'inline';
+      }
+    } else {
+      readingElem.style.display = 'none';
+      if (kataElem) kataElem.style.display = 'none';
+    }
+  }
+
   // 3. Hiển thị thông tin lên Tooltip
   function showTooltip(data, mouseX, mouseY, wordRange = null) {
     const host = document.getElementById('jp-hover-extension-root');
@@ -785,7 +853,6 @@
     currentMeaning = data.meaning || '';
     currentWordData = data;
 
-    const readingElem = cardElem.querySelector('#jp-reading');
     const pitchElem = cardElem.querySelector('#jp-pitch-badge');
     const wordElem = cardElem.querySelector('#jp-word');
     const tagsRow = cardElem.querySelector('#jp-tags-row');
@@ -805,34 +872,7 @@
     if (aiBtn) aiBtn.classList.remove('active');
 
     const rawReading = data.reading || '';
-    const hiraReading = typeof katakanaToHiragana === 'function' ? katakanaToHiragana(rawReading) : rawReading;
-    const kataReading = typeof hiraganaToKatakana === 'function' ? hiraganaToKatakana(hiraReading) : '';
-    const kataElem = cardElem.querySelector('#jp-reading-kata');
-
-    if (settings.showReading !== false && (hiraReading || rawReading)) {
-      if (settings.readingFormat === 'katakana') {
-        readingElem.textContent = kataReading ? `(${kataReading})` : rawReading;
-        readingElem.style.display = 'inline';
-        if (kataElem) kataElem.style.display = 'none';
-      } else if (settings.readingFormat === 'both') {
-        readingElem.textContent = hiraReading || rawReading;
-        readingElem.style.display = 'inline';
-        if (kataElem && kataReading && kataReading !== hiraReading) {
-          kataElem.textContent = `(${kataReading})`;
-          kataElem.style.display = 'inline';
-        } else if (kataElem) {
-          kataElem.style.display = 'none';
-        }
-      } else {
-        // Mặc định: 'hiragana' - Chỉ hiển thị Hiragana sạch sẽ, không lặp lại Katakana cùng âm
-        readingElem.textContent = hiraReading || rawReading;
-        readingElem.style.display = 'inline';
-        if (kataElem) kataElem.style.display = 'none';
-      }
-    } else {
-      readingElem.style.display = 'none';
-      if (kataElem) kataElem.style.display = 'none';
-    }
+    renderReadingDisplay(rawReading);
 
     // Trọng âm (Pitch Accent)
     if (settings.showPitchAccent && data.pitch !== null && typeof data.pitch !== 'undefined') {
@@ -860,7 +900,7 @@
       tagsRow.appendChild(hanvietBadge);
     }
 
-    if (data.onKunRule && data.onKunRule.badge) {
+    if (settings.showOnKunRule !== false && data.onKunRule && data.onKunRule.badge) {
       const onKunBadge = document.createElement('span');
       onKunBadge.className = 'jp-badge jp-badge-onkun';
       onKunBadge.textContent = data.onKunRule.badge;
@@ -883,15 +923,16 @@
     const grammarPosVal = cardElem.querySelector('#jp-grammar-pos-val');
     const ruleBox = cardElem.querySelector('#jp-rule-box');
 
+    const allowOnKunRule = settings.showOnKunRule !== false;
     let hasGrammarRow = false;
-    if (data.isGrammar) {
+    if (allowOnKunRule && data.isGrammar) {
       if (grammarLabel) grammarLabel.textContent = '📚 Ngữ pháp:';
       const parts = [data.grammarBadge || 'Cấu trúc JLPT'];
       if (data.grammarTags && data.grammarTags.length > 0) parts.push(...data.grammarTags);
       grammarPosVal.textContent = parts.join(' • ');
       grammarFormRow.style.display = 'flex';
       hasGrammarRow = true;
-    } else if (data.grammarForm && data.grammarForm !== 'Nguyên mẫu (辞書形)') {
+    } else if (allowOnKunRule && data.grammarForm && data.grammarForm !== 'Nguyên mẫu (辞書形)') {
       if (grammarLabel) grammarLabel.textContent = '🔄 Dạng biến thể:';
       const parts = [`Thể: ${data.grammarForm}`];
       if (data.grammarTags && data.grammarTags.length > 0) parts.push(...data.grammarTags);
@@ -912,7 +953,7 @@
       ruleBox.appendChild(noteDiv);
       hasRuleBox = true;
     }
-    if (data.onKunRule && data.onKunRule.rule) {
+    if (allowOnKunRule && data.onKunRule && data.onKunRule.rule) {
       const ruleDiv = document.createElement('div');
       ruleDiv.className = 'jp-onkun-rule-item';
       const iconSpan = document.createElement('span');
@@ -935,11 +976,17 @@
     synonymsRow.style.display = 'none';
     synonymsRow.innerHTML = '';
 
-    if (settings.showMeaning && data.meaning) {
+    if (settings.showMeaning === false) {
+      meaningText.textContent = '';
+      meaningBox.style.display = 'none';
+    } else if (data.meaning) {
       meaningText.textContent = data.meaning;
       meaningBox.style.display = 'flex';
-    } else {
+    } else if (settings.enableOnlineFallback !== false) {
       meaningText.textContent = 'Đang tải nghĩa...';
+      meaningBox.style.display = 'flex';
+    } else {
+      meaningText.textContent = 'Chưa có nghĩa ngoại tuyến';
       meaningBox.style.display = 'flex';
     }
 
@@ -1044,7 +1091,7 @@
 
       japaneseEngine.fetchOnlineData(targetWord, signal).then(onlineRes => {
         if (onlineRes && currentWord === targetWord && cardElem.classList.contains('visible')) {
-          if (onlineRes.meaning) {
+          if (onlineRes.meaning && settings.showMeaning !== false) {
             currentMeaning = onlineRes.meaning;
             // TUÂN THỦ MANIFEST V3 (Blue Argon policy):
             // Tuyệt đối không dùng innerHTML để gán dữ liệu từ API bên ngoài.
@@ -1056,20 +1103,10 @@
             meaningText.appendChild(onlineTag);
             meaningBox.style.display = 'flex';
           }
-          if (onlineRes.reading && settings.showReading !== false) {
+          if (onlineRes.reading) {
             const hiraOnline = typeof katakanaToHiragana === 'function' ? katakanaToHiragana(onlineRes.reading) : onlineRes.reading;
-            const kataOnline = typeof hiraganaToKatakana === 'function' ? hiraganaToKatakana(hiraOnline) : '';
             currentReading = hiraOnline;
-            readingElem.textContent = settings.readingFormat === 'katakana' ? (kataOnline ? `(${kataOnline})` : hiraOnline) : hiraOnline;
-            readingElem.style.display = 'inline';
-            if (kataElem) {
-              if (settings.readingFormat === 'both' && kataOnline && kataOnline !== hiraOnline) {
-                kataElem.textContent = `(${kataOnline})`;
-                kataElem.style.display = 'inline';
-              } else {
-                kataElem.style.display = 'none';
-              }
-            }
+            renderReadingDisplay(hiraOnline);
 
             const newRomaji = onlineRes.romaji || (typeof toRomaji === 'function' ? toRomaji(hiraOnline) : '');
             if (currentWordData) {
@@ -1093,7 +1130,7 @@
             }
 
             // Đồng bộ và tính toán lại Quy tắc âm đọc On/Kun dựa theo phiên âm chính xác vừa nhận được
-            if (typeof japaneseEngine !== 'undefined' && japaneseEngine.classifyOnKunRule) {
+            if (settings.showOnKunRule !== false && typeof japaneseEngine !== 'undefined' && japaneseEngine.classifyOnKunRule) {
               let newRule = null;
               try {
                 newRule = japaneseEngine.classifyOnKunRule(
@@ -1148,7 +1185,7 @@
               tagsRow.style.display = tagsRow.children.length > 0 ? 'flex' : 'none';
             }
           }
-          if (onlineRes.synonyms && onlineRes.synonyms.length > 0) {
+          if (onlineRes.synonyms && onlineRes.synonyms.length > 0 && settings.showMeaning !== false) {
             // An toàn DOM: Sử dụng DOM node và textContent thay vì innerHTML
             synonymsRow.textContent = '';
             const synLabel = document.createElement('span');
@@ -1406,8 +1443,8 @@
   }
 
   // 4. Hiển thị Card dịch câu khi bôi đen (Selection Translate & JLPT Reading)
-  async function showSentenceTranslation(text, mouseX, mouseY) {
-    if (!settings.enabled || settings.enableSelectionTranslate === false) {
+  async function showSentenceTranslation(text, mouseX, mouseY, forceOpen = false) {
+    if (!forceOpen && (!settings.enabled || settings.enableSelectionTranslate === false)) {
       hideSentenceCard();
       hideSelectionBadge();
       return;
@@ -1630,6 +1667,10 @@
         if (tab === 'grammar' && !hasLoadedGrammar) {
           const body = sentenceCard.querySelector('#jp-sentence-grammar-body');
           if (body) {
+            if (settings.aiEnableGrammarAnalysis === false) {
+              body.innerHTML = `<div style="font-size:12px;color:#94a3b8;padding:8px 0;">⚙️ Tính năng Phân tích ngữ pháp AI đang tắt trong Cài đặt.</div>`;
+              return;
+            }
             body.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:12px 4px;color:#38bdf8;font-size:12.5px;"><span class="jp-wave-dot"></span><span>Đang phân tích cấu trúc & ngữ pháp JLPT bằng AI...</span></div>`;
             if (!aiService) {
               body.innerHTML = `<span style="color:#ef4444;">AI Service chưa sẵn sàng.</span>`;
@@ -1652,6 +1693,10 @@
         } else if (tab === 'explain' && !hasLoadedExplain) {
           const body = sentenceCard.querySelector('#jp-sentence-explain-body');
           if (body) {
+            if (settings.aiEnableWordExplain === false) {
+              body.innerHTML = `<div style="font-size:12px;color:#94a3b8;padding:8px 0;">⚙️ Tính năng Giải thích từ vựng AI đang tắt trong Cài đặt.</div>`;
+              return;
+            }
             body.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:12px 4px;color:#38bdf8;font-size:12.5px;"><span class="jp-wave-dot"></span><span>Đang hỏi AI giải thích chuyên sâu & ví dụ...</span></div>`;
             if (!aiService) {
               body.innerHTML = `<span style="color:#ef4444;">AI Service chưa sẵn sàng.</span>`;
@@ -1677,8 +1722,12 @@
 
     // Gọi API dịch câu bên ngoài (Google Translate API hoặc AI Engine đa nền tảng)
     try {
+      const configuredEngine = settings.translationEngine || 'google';
+      const effectiveEngine = ((configuredEngine === 'ai' || configuredEngine === 'gemini') && settings.aiEnableSentenceTranslate === false)
+        ? 'google'
+        : configuredEngine;
       const res = await japaneseEngine.translateSentence(text, {
-        engine: settings.translationEngine || 'google',
+        engine: effectiveEngine,
         apiKey: settings.aiApiKey || settings.geminiApiKey || '',
         provider: settings.aiProvider || 'gemini',
         model: settings.aiModel || 'gemini-flash-latest',
@@ -1900,6 +1949,12 @@
       cancelHideSchedule();
       return;
     }
+    const liveHost = document.getElementById('jp-live-caption-root');
+    const path = e && e.composedPath ? e.composedPath() : [];
+    if (liveHost && path.includes(liveHost)) {
+      cancelHideSchedule();
+      return;
+    }
 
     // Click ra ngoài sentence card & selection badge → đóng ngay (trừ khi vừa mở xong)
     if (sentenceCard && sentenceCard.classList.contains('visible')) {
@@ -2027,6 +2082,49 @@
     const selection = window.getSelection();
     if (selection && selection.toString().trim().length > 0) {
       return;
+    }
+
+    // Kiểm tra xem con trỏ có đang rê lên từ tiếng Nhật trong Live Caption Overlay (Whisper Local)
+    const liveHost = document.getElementById('jp-live-caption-root');
+    if (liveHost && liveHost.shadowRoot && typeof liveHost.shadowRoot.elementFromPoint === 'function') {
+      const hitEl = liveHost.shadowRoot.elementFromPoint(clientX, clientY);
+      const wordSpan = hitEl && hitEl.closest ? hitEl.closest('.jp-lc-word') : null;
+      if (wordSpan) {
+        const rawLcWord = wordSpan.getAttribute('data-jp-word') || '';
+        const lcSentence = wordSpan.getAttribute('data-jp-sentence') || rawLcWord;
+        const lcOffsetAttr = parseInt(wordSpan.getAttribute('data-jp-offset') || '-1', 10);
+        const lcOffset = !isNaN(lcOffsetAttr) && lcOffsetAttr >= 0
+          ? lcOffsetAttr
+          : Math.max(0, lcSentence.indexOf(rawLcWord));
+        const groupedWord = (lcSentence && typeof japaneseEngine.getWordAtOffset === 'function')
+          ? (japaneseEngine.getWordAtOffset(lcSentence, lcOffset, scanExtend) || rawLcWord)
+          : rawLcWord;
+        const lcWord = groupedWord || rawLcWord;
+        if (lcWord && isJapaneseText(lcWord)) {
+          cancelHideSchedule();
+          if (lcWord === currentWord && cardElem && cardElem.classList.contains('visible')) {
+            return;
+          }
+          currentContextSentence = lcSentence;
+          let analyzed = null;
+          try {
+            analyzed = japaneseEngine.analyze(lcWord, lcSentence, lcOffset);
+          } catch (_) {}
+          if (analyzed) {
+            analyzed.word = lcWord;
+            const inlineReading = wordSpan.getAttribute('data-jp-reading') || '';
+            if (inlineReading && lcWord === rawLcWord && isJapaneseText(inlineReading) && /[一-龯]/.test(lcWord)) {
+              analyzed.reading = inlineReading;
+              analyzed.speechText = inlineReading;
+              if (typeof toRomaji === 'function') {
+                analyzed.romaji = toRomaji(inlineReading);
+              }
+            }
+            showTooltip(analyzed, clientX, clientY, null);
+            return;
+          }
+        }
+      }
     }
 
     let textNode = null;
@@ -2270,6 +2368,11 @@
       cancelHideSchedule();
       return;
     }
+    const liveHost = document.getElementById('jp-live-caption-root');
+    const clickPath = e && e.composedPath ? e.composedPath() : [];
+    if (liveHost && clickPath.includes(liveHost)) {
+      return;
+    }
     if (Date.now() - justOpenedSentenceCardAt < 350) {
       return;
     }
@@ -2290,18 +2393,27 @@
   // Đồng bộ từ vựng hiện tại sang Anki Desktop
   async function syncCurrentWordToAnki() {
     if (!currentWord) return;
+    if (settings.ankiEnabled === false) {
+      showToast('⚠️ Đẩy từ sang Anki đang tắt trong Cài đặt.');
+      return;
+    }
     const ankiBtn = shadowRoot ? shadowRoot.getElementById('jp-anki-btn') : null;
     if (ankiBtn) {
       ankiBtn.textContent = '⏳';
     }
 
     try {
+      const pitchLabels = { 0: '0 (Heiban)', 1: '1 (Atamadaka)', 2: '2 (Nakadaka)', 3: '3 (Nakadaka)', 4: '4 (Nakadaka)' };
+      const rawPitch = currentWordData ? currentWordData.pitch : null;
+      const formattedPitch = (rawPitch !== null && typeof rawPitch !== 'undefined')
+        ? (pitchLabels[rawPitch] || String(rawPitch))
+        : '';
       const cardData = {
         word: currentWord,
         reading: currentReading || '',
         hanviet: currentHanViet || '',
         meaning: currentMeaning || '',
-        pitchAccent: currentWordData ? currentWordData.pitchAccent : '',
+        pitchAccent: formattedPitch,
         sentence: currentContextSentence || '',
         deckName: settings.ankiDeckName || 'JP Hover Notebook',
         modelName: settings.ankiModelName || 'Basic'
@@ -2967,7 +3079,7 @@
 
     // Phím 'E' để thêm vào Anki khi có từ đang hiển thị trên Tooltip
     if ((e.key === 'e' || e.key === 'E') && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      if (canTriggerWordShortcut) {
+      if (canTriggerWordShortcut && settings.ankiEnabled !== false) {
         e.preventDefault();
         e.stopPropagation();
         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
@@ -4857,8 +4969,29 @@ rt.jp-ext-injected-rt {
 `;
   }
 
+  window.__JP_CONTENT_API__ = {
+    openSentenceStudy: (sentenceText, clientX, clientY) => {
+      if (!sentenceText) return;
+      justOpenedSentenceCardAt = Date.now();
+      showSentenceTranslation(sentenceText, clientX || 200, clientY || 200, true);
+    },
+    speak: (text) => {
+      const eng = window.japaneseEngine || (typeof japaneseEngine !== 'undefined' ? japaneseEngine : null);
+      if (eng && eng.speak) {
+        eng.speak(text, {
+          rate: settings.speechRate || 0.95,
+          pitch: settings.speechPitch || 1.0,
+          voiceUri: settings.voiceUri || ''
+        });
+      }
+    },
+    showToast: (msg, duration) => showToast(msg, duration)
+  };
+
   // Khởi động
   initShadowDOM();
+  document.addEventListener('fullscreenchange', ensureExtensionHostMounted);
+  document.addEventListener('webkitfullscreenchange', ensureExtensionHostMounted);
   document.addEventListener('input', () => {
     lastUserTypingTime = Date.now();
   }, true);

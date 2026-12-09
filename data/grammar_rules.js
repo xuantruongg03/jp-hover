@@ -90,6 +90,41 @@ const JLPT_GRAMMAR_PATTERNS = [
     usage: 'Động từ thể từ điển + ことができる'
   },
   {
+    pattern: 'ことができます',
+    display: '〜ことができます',
+    level: 'N5',
+    meaning: 'Có thể làm gì (khả năng - lịch sự)',
+    usage: 'Động từ thể từ điển + ことができます'
+  },
+  {
+    pattern: 'ことができない',
+    display: '〜ことができない',
+    level: 'N5',
+    meaning: 'Không thể làm gì',
+    usage: 'Động từ thể từ điển + ことができない'
+  },
+  {
+    pattern: 'ことができません',
+    display: '〜ことができません',
+    level: 'N5',
+    meaning: 'Không thể làm gì (lịch sự)',
+    usage: 'Động từ thể từ điển + ことができません'
+  },
+  {
+    pattern: 'ことができた',
+    display: '〜ことができた',
+    level: 'N5',
+    meaning: 'Đã có thể làm gì',
+    usage: 'Động từ thể từ điển + ことができた'
+  },
+  {
+    pattern: 'ことができました',
+    display: '〜ことができました',
+    level: 'N5',
+    meaning: 'Đã có thể làm gì (lịch sự)',
+    usage: 'Động từ thể từ điển + ことができました'
+  },
+  {
     pattern: 'まえに',
     display: '〜まえに (前に)',
     level: 'N5',
@@ -522,9 +557,10 @@ const JLPT_GRAMMAR_PATTERNS = [
  * @param {string} text 
  * @returns {object|null}
  */
-function lookupGrammarPattern(text) {
+function lookupGrammarPattern(text, options = {}) {
   if (!text || typeof text !== 'string') return null;
   const clean = text.trim();
+  if (!clean) return null;
 
   // Ưu tiên khớp chính xác hoặc pattern dài nhất
   const sorted = [...JLPT_GRAMMAR_PATTERNS].sort((a, b) => b.pattern.length - a.pattern.length);
@@ -547,21 +583,41 @@ function lookupGrammarPattern(text) {
     }
   }
 
-  // 2. Khớp bắt đầu hoặc đuôi pattern (e.g. "てはいけません", "わけにはいかないでしょう")
+  // 2. Chỉ khớp biến thể đuôi/tiền tố ngữ pháp hợp lệ (tránh nuốt nhầm mệnh đề sau như "すぎるので買えません")
+  const validSuffixRe = /^(だ|です|でした|ます|ません|ました|ませんでした|ない|なかった|くない|かった|くなかった|でしょう|だろう|かも|かもしれない|か|ね|よ|な)?$/;
   for (const item of sorted) {
-    if (clean.startsWith(item.pattern) || (clean.endsWith(item.pattern) && item.pattern.length >= 3)) {
-      return {
-        isGrammar: true,
-        isExact: false,
-        word: clean,
-        baseWord: item.display,
-        pattern: item.pattern,
-        level: item.level,
-        badge: `📚 Ngữ pháp ${item.level}`,
-        meaning: item.meaning,
-        usage: item.usage,
-        reading: clean
-      };
+    if (clean.startsWith(item.pattern)) {
+      const tail = clean.slice(item.pattern.length);
+      if (tail && validSuffixRe.test(tail)) {
+        return {
+          isGrammar: true,
+          isExact: false,
+          word: clean,
+          baseWord: item.display,
+          pattern: item.pattern,
+          level: item.level,
+          badge: `📚 Ngữ pháp ${item.level}`,
+          meaning: item.meaning,
+          usage: item.usage,
+          reading: clean
+        };
+      }
+    } else if (!options.strict && clean.endsWith(item.pattern) && item.pattern.length >= 3) {
+      const head = clean.slice(0, clean.length - item.pattern.length);
+      if (head.length <= 5 && !/[、。！？\sはがをにでへともの]/.test(head)) {
+        return {
+          isGrammar: true,
+          isExact: false,
+          word: clean,
+          baseWord: item.display,
+          pattern: item.pattern,
+          level: item.level,
+          badge: `📚 Ngữ pháp ${item.level}`,
+          meaning: item.meaning,
+          usage: item.usage,
+          reading: clean
+        };
+      }
     }
   }
 

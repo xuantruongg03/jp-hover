@@ -279,6 +279,11 @@
           <span class="ytp-caption-segment">諦めないで、最後まで自分の力を信じて進もう！</span>
         </div>
       </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <button type="button" id="demo-lc-javi-btn" style="background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;padding:7px 12px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;">🎙️ Thử Overlay Video (Nhật ➔ Việt)</button>
+        <button type="button" id="demo-lc-vija-btn" style="background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#6ee7b7;padding:7px 12px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;">🇻🇳➔🇯🇵 Thử Overlay Video (Việt ➔ Nhật)</button>
+        <button type="button" id="demo-lc-stop-btn" style="background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.35);color:#fca5a5;padding:7px 12px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;">⏹️ Ẩn Overlay</button>
+      </div>
     </section>
 
     <!-- 4. Từ vựng căn bản N5 - N4 & Anki 1-Click (Phím E) -->
@@ -362,6 +367,7 @@
         "data/dictionary.js",
         "content/engine.js",
         "content/subtitles.js",
+        "content/live_caption.js",
         "content/quick_search.js",
         "content/content.js"
       ];
@@ -372,6 +378,78 @@
         document.body.appendChild(s);
       });
     }
+
+    (function bindLiveCaptionDemoButtons() {
+      const jaViBtn = document.getElementById('demo-lc-javi-btn');
+      const viJaBtn = document.getElementById('demo-lc-vija-btn');
+      const stopBtn = document.getElementById('demo-lc-stop-btn');
+
+      if (jaViBtn) {
+        jaViBtn.addEventListener('click', () => {
+          if (!window.zynoLiveCaption) return;
+          window.zynoLiveCaption.setActiveState({
+            active: true,
+            paused: false,
+            config: {
+              whisperDirection: 'ja-vi',
+              whisperShowFurigana: true,
+              whisperShowTranslation: true
+            }
+          });
+          window.zynoLiveCaption.updateAudioLevel(0.65, true);
+          window.zynoLiveCaption.renderSegment({
+            id: 1,
+            sourceText: '日本語の勉強を毎日続けることが大切です。',
+            translatedText: 'Việc tiếp tục học tiếng Nhật mỗi ngày rất quan trọng.',
+            japaneseText: '日本語の勉強を毎日続けることが大切です。',
+            vietnameseText: 'Việc tiếp tục học tiếng Nhật mỗi ngày rất quan trọng.',
+            sourceLang: 'ja',
+            targetLang: 'vi',
+            direction: 'ja-vi',
+            translationProvider: 'Demo (Whisper Local + Google Translate)',
+            latencyMs: 280,
+            capturedAt: Date.now()
+          }, true);
+        });
+      }
+
+      if (viJaBtn) {
+        viJaBtn.addEventListener('click', () => {
+          if (!window.zynoLiveCaption) return;
+          window.zynoLiveCaption.setActiveState({
+            active: true,
+            paused: false,
+            config: {
+              whisperDirection: 'vi-ja',
+              whisperShowFurigana: true,
+              whisperShowTranslation: true
+            }
+          });
+          window.zynoLiveCaption.updateAudioLevel(0.58, true);
+          window.zynoLiveCaption.renderSegment({
+            id: 2,
+            sourceText: 'Hôm nay thời tiết rất đẹp, chúng ta cùng đi công viên nhé.',
+            translatedText: '今日は天気がとても良いので、一緒に公園へ行きましょう。',
+            japaneseText: '今日は天気がとても良いので、一緒に公園へ行きましょう。',
+            vietnameseText: 'Hôm nay thời tiết rất đẹp, chúng ta cùng đi công viên nhé.',
+            sourceLang: 'vi',
+            targetLang: 'ja',
+            direction: 'vi-ja',
+            translationProvider: 'Demo (Whisper Local + Google Translate)',
+            latencyMs: 310,
+            capturedAt: Date.now()
+          }, true);
+        });
+      }
+
+      if (stopBtn) {
+        stopBtn.addEventListener('click', () => {
+          if (window.zynoLiveCaption) {
+            window.zynoLiveCaption.setInactive();
+          }
+        });
+      }
+    })();
   </script>
 </body>
 </html>

@@ -52,6 +52,18 @@ document.addEventListener('DOMContentLoaded', () => {
   // NEW Settings Elements
   const optSubtitleHover = document.getElementById('opt-subtitle-hover');
   const optAutoPauseHover = document.getElementById('opt-auto-pause-hover');
+  const btnToggleLiveCaption = document.getElementById('btn-toggle-live-caption');
+  const liveCaptionBtnIcon = document.getElementById('live-caption-btn-icon');
+  const liveCaptionBtnText = document.getElementById('live-caption-btn-text');
+  const btnTestWhisper = document.getElementById('btn-test-whisper');
+  const whisperStatusBadge = document.getElementById('whisper-status-badge');
+  const selectWhisperDirection = document.getElementById('select-whisper-direction');
+  const selectWhisperPreset = document.getElementById('select-whisper-preset');
+  const whisperEndpointInput = document.getElementById('whisper-endpoint');
+  const whisperModelInput = document.getElementById('whisper-model');
+  const optWhisperFurigana = document.getElementById('opt-whisper-furigana');
+  const optWhisperTranslate = document.getElementById('opt-whisper-translate');
+  const optWhisperAiTrans = document.getElementById('opt-whisper-ai-trans');
   const optAnkiEnabled = document.getElementById('opt-anki-enabled');
   const ankiDeckName = document.getElementById('anki-deck-name');
   const ankiModelName = document.getElementById('anki-model-name');
@@ -177,7 +189,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showMeaning: true,
     showKanjiBreakdown: true,
     showPitchAccent: true,
-    enableVisualHighlight: false,
+    enableVisualHighlight: true,
     enableSelectionTranslate: true,
     enableOnlineFallback: true,
     autoPlayAudio: false,
@@ -203,12 +215,24 @@ document.addEventListener('DOMContentLoaded', () => {
     showPinBtn: true,
     enableSubtitleHover: true,
     autoPauseVideoOnHover: false,
+    whisperPreset: 'openai',
+    whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
+    whisperModel: 'Systran/faster-whisper-small',
+    whisperDirection: 'ja-vi',
+    whisperShowTranslation: true,
+    whisperShowFurigana: true,
+    whisperShowRomaji: false,
+    whisperUseAiTranslation: false,
+    whisperSilenceThreshold: 0.012,
+    whisperMaxChunkSec: 5.0,
     ankiEnabled: true,
     ankiHost: 'http://127.0.0.1:8765',
     ankiDeckName: 'JP Hover Notebook',
     ankiModelName: 'Basic',
     feedbackWebhookUrl: ''
   };
+
+  let isLiveCaptionActive = false;
 
   let savedWordsList = [];
 
@@ -316,6 +340,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (optShowPinBtn) optShowPinBtn.checked = currentSettings.showPinBtn !== false;
     if (optSubtitleHover) optSubtitleHover.checked = currentSettings.enableSubtitleHover !== false;
     if (optAutoPauseHover) optAutoPauseHover.checked = currentSettings.autoPauseVideoOnHover === true;
+    if (selectWhisperDirection) selectWhisperDirection.value = currentSettings.whisperDirection || 'ja-vi';
+    if (selectWhisperPreset) selectWhisperPreset.value = currentSettings.whisperPreset || 'openai';
+    if (whisperEndpointInput) whisperEndpointInput.value = currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions';
+    if (whisperModelInput) whisperModelInput.value = currentSettings.whisperModel !== undefined ? currentSettings.whisperModel : 'Systran/faster-whisper-small';
+    if (optWhisperFurigana) optWhisperFurigana.checked = currentSettings.whisperShowFurigana !== false;
+    if (optWhisperTranslate) optWhisperTranslate.checked = currentSettings.whisperShowTranslation !== false;
+    if (optWhisperAiTrans) optWhisperAiTrans.checked = currentSettings.whisperUseAiTranslation === true;
     if (optAnkiEnabled) optAnkiEnabled.checked = currentSettings.ankiEnabled !== false;
     if (ankiDeckName) ankiDeckName.value = currentSettings.ankiDeckName || 'JP Hover Notebook';
     if (ankiModelName) ankiModelName.value = currentSettings.ankiModelName || 'Basic';
@@ -369,8 +400,66 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     if (aiConfigContainer) aiConfigContainer.style.display = isAiEngine ? 'block' : 'none';
 
-    // Kiểm tra Anki status
+    // Kiểm tra Anki status & đồng bộ trạng thái Live Caption
     checkAnkiStatus();
+    refreshLiveCaptionState();
+  }
+
+  function updateLiveCaptionButtonUI(state) {
+    isLiveCaptionActive = Boolean(state && state.active);
+    if (!btnToggleLiveCaption) return;
+    btnToggleLiveCaption.classList.toggle('is-recording', isLiveCaptionActive);
+    if (liveCaptionBtnIcon) liveCaptionBtnIcon.textContent = isLiveCaptionActive ? '⏹️' : '🎙️';
+    if (liveCaptionBtnText) {
+      liveCaptionBtnText.textContent = isLiveCaptionActive
+        ? 'Dừng nhận diện âm thanh video (Alt+L)'
+        : 'Bật phụ đề âm thanh tab này (Alt+L)';
+    }
+    if (state && state.lastError && whisperStatusBadge) {
+      whisperStatusBadge.textContent = `🔴 ${state.lastError.slice(0, 38)}${state.lastError.length > 38 ? '...' : ''}`;
+      whisperStatusBadge.title = state.lastError;
+      whisperStatusBadge.style.color = '#ef4444';
+    }
+  }
+
+  function refreshLiveCaptionState() {
+    if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return;
+    chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_GET_STATE' }, (res) => {
+      if (chrome.runtime.lastError) return;
+      if (res && res.state) updateLiveCaptionButtonUI(res.state);
+    });
+  }
+
+  function checkWhisperStatus() {
+    if (!whisperStatusBadge) return;
+    if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
+      whisperStatusBadge.textContent = '⚠️ Cần mở từ biểu tượng Extension';
+      whisperStatusBadge.style.color = '#fbbf24';
+      return;
+    }
+    whisperStatusBadge.textContent = '🔄 Đang kiểm tra...';
+    whisperStatusBadge.style.color = '#38bdf8';
+    if (btnTestWhisper) btnTestWhisper.disabled = true;
+
+    chrome.runtime.sendMessage({
+      action: 'WHISPER_TEST_CONNECTION',
+      config: {
+        whisperPreset: selectWhisperPreset ? selectWhisperPreset.value : 'openai',
+        whisperEndpoint: whisperEndpointInput ? whisperEndpointInput.value.trim() : '',
+        whisperModel: whisperModelInput ? whisperModelInput.value.trim() : ''
+      }
+    }, (res) => {
+      if (btnTestWhisper) btnTestWhisper.disabled = false;
+      if (res && res.success) {
+        whisperStatusBadge.textContent = `🟢 ${res.message || 'Đã kết nối Whisper'}`;
+        whisperStatusBadge.style.color = '#10b981';
+      } else {
+        const err = (res && res.error) || 'Không kết nối được Whisper';
+        whisperStatusBadge.textContent = `🔴 ${err.slice(0, 42)}${err.length > 42 ? '...' : ''}`;
+        whisperStatusBadge.title = err;
+        whisperStatusBadge.style.color = '#ef4444';
+      }
+    });
   }
 
   // Cập nhật giao diện Presets theo Provider AI
@@ -558,6 +647,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function saveSettings() {
     const prevEnabled = currentSettings.enabled !== false;
     currentSettings = {
+      ...currentSettings,
       enabled: masterToggle.checked,
       allowQuickSearchWhenDisabled: optQuickSearchAlways ? optQuickSearchAlways.checked : true,
       activationMode: document.querySelector('input[name="activation-mode"]:checked')?.value || 'always',
@@ -593,12 +683,34 @@ document.addEventListener('DOMContentLoaded', () => {
       showPinBtn: optShowPinBtn ? optShowPinBtn.checked : true,
       enableSubtitleHover: optSubtitleHover ? optSubtitleHover.checked : true,
       autoPauseVideoOnHover: optAutoPauseHover ? optAutoPauseHover.checked : false,
+      whisperPreset: selectWhisperPreset ? selectWhisperPreset.value : (currentSettings.whisperPreset || 'openai'),
+      whisperEndpoint: whisperEndpointInput ? whisperEndpointInput.value.trim() : (currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions'),
+      whisperModel: whisperModelInput ? whisperModelInput.value.trim() : (currentSettings.whisperModel || ''),
+      whisperDirection: selectWhisperDirection ? selectWhisperDirection.value : (currentSettings.whisperDirection || 'ja-vi'),
+      whisperShowFurigana: optWhisperFurigana ? optWhisperFurigana.checked : true,
+      whisperShowTranslation: optWhisperTranslate ? optWhisperTranslate.checked : true,
+      whisperUseAiTranslation: optWhisperAiTrans ? optWhisperAiTrans.checked : false,
       ankiEnabled: optAnkiEnabled ? optAnkiEnabled.checked : true,
       ankiHost: 'http://127.0.0.1:8765',
       ankiDeckName: ankiDeckName ? ankiDeckName.value.trim() : 'JP Hover Notebook',
       ankiModelName: ankiModelName ? ankiModelName.value.trim() : 'Basic',
       feedbackWebhookUrl: (document.getElementById('feedback-webhook-url')?.value || '').trim()
     };
+
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+      chrome.runtime.sendMessage({
+        action: 'LIVE_CAPTION_UPDATE_CONFIG',
+        config: {
+          whisperPreset: currentSettings.whisperPreset,
+          whisperEndpoint: currentSettings.whisperEndpoint,
+          whisperModel: currentSettings.whisperModel,
+          whisperDirection: currentSettings.whisperDirection,
+          whisperShowFurigana: currentSettings.whisperShowFurigana,
+          whisperShowTranslation: currentSettings.whisperShowTranslation,
+          whisperUseAiTranslation: currentSettings.whisperUseAiTranslation
+        }
+      }).catch(() => {});
+    }
 
     const enabledChanged = prevEnabled !== (currentSettings.enabled !== false);
     updateStatusDisplay(currentSettings.enabled);
@@ -630,10 +742,79 @@ document.addEventListener('DOMContentLoaded', () => {
     optReading, optKatakana, optRomaji, optHanviet, optMeaning, optKanjiBreakdown, optOnKunRule,
     optPitchAccent, optVisualHighlight, optSelectionTranslate, optOnlineFallback, optAutoAudio,
     optSubtitleHover, optAutoPauseHover, optAnkiEnabled,
+    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans,
     optShowAnkiBtn, optShowCopyBtn, optShowLookupBtn, optShowPinBtn
   ].forEach(cb => {
     if (cb) cb.addEventListener('change', saveSettings);
   });
+
+  if (selectWhisperDirection) selectWhisperDirection.addEventListener('change', saveSettings);
+  if (whisperEndpointInput) whisperEndpointInput.addEventListener('change', saveSettings);
+  if (whisperModelInput) whisperModelInput.addEventListener('change', saveSettings);
+  if (selectWhisperPreset) {
+    selectWhisperPreset.addEventListener('change', () => {
+      const p = selectWhisperPreset.value;
+      if (p === 'openai' && whisperEndpointInput) {
+        whisperEndpointInput.value = 'http://127.0.0.1:8000/v1/audio/transcriptions';
+      } else if (p === 'whispercpp' && whisperEndpointInput) {
+        whisperEndpointInput.value = 'http://127.0.0.1:8080/inference';
+      }
+      saveSettings();
+    });
+  }
+  if (btnTestWhisper) btnTestWhisper.addEventListener('click', checkWhisperStatus);
+
+  if (btnToggleLiveCaption) {
+    btnToggleLiveCaption.addEventListener('click', () => {
+      saveSettings();
+      if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage || !chrome.tabs) {
+        showToastNotification('⚠️ Tính năng thu âm tab cần chạy từ Popup Extension đã cài đặt.');
+        return;
+      }
+      if (isLiveCaptionActive) {
+        chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_STOP' }, (res) => {
+          if (res && res.state) updateLiveCaptionButtonUI(res.state);
+          showToastNotification('⏹️ Đã dừng nhận diện âm thanh video');
+        });
+        return;
+      }
+
+      btnToggleLiveCaption.disabled = true;
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const activeTabId = tabs && tabs[0] && tabs[0].id;
+        chrome.runtime.sendMessage({
+          action: 'LIVE_CAPTION_START',
+          tabId: activeTabId,
+          config: {
+            whisperPreset: currentSettings.whisperPreset,
+            whisperEndpoint: currentSettings.whisperEndpoint,
+            whisperModel: currentSettings.whisperModel,
+            whisperDirection: currentSettings.whisperDirection,
+            whisperShowFurigana: currentSettings.whisperShowFurigana,
+            whisperShowTranslation: currentSettings.whisperShowTranslation,
+            whisperUseAiTranslation: currentSettings.whisperUseAiTranslation
+          }
+        }, (res) => {
+          btnToggleLiveCaption.disabled = false;
+          if (res && res.success) {
+            updateLiveCaptionButtonUI(res.state);
+            showToastNotification('🎙️ Đã bật phụ đề âm thanh Whisper Local!');
+          } else {
+            const err = (res && res.error) || 'Không thể bắt đầu thu âm tab này.';
+            showToastNotification(`⚠️ ${err}`);
+          }
+        });
+      });
+    });
+  }
+
+  if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.action === 'LIVE_CAPTION_STATUS_BROADCAST' && msg.state) {
+        updateLiveCaptionButtonUI(msg.state);
+      }
+    });
+  }
 
   if (ankiDeckName) ankiDeckName.addEventListener('change', saveSettings);
   if (ankiModelName) ankiModelName.addEventListener('change', saveSettings);
@@ -1043,19 +1224,43 @@ document.addEventListener('DOMContentLoaded', () => {
       const rev = lookupVietnameseToJapanese(word, 1);
       if (rev && rev.words && rev.words.length > 0) {
         const top = rev.words[0];
+        const revWord = top.word;
+        const analyzedRev = (typeof japaneseEngine !== 'undefined' && japaneseEngine.analyze)
+          ? japaneseEngine.analyze(revWord, revWord, 0)
+          : null;
         data = {
-          word: top.word,
-          reading: top.r || top.reading || top.word,
+          ...(analyzedRev || {}),
+          word: revWord,
+          reading: top.r || top.reading || (analyzedRev && analyzedRev.reading) || revWord,
           meaning: `[Khớp tiếng Việt "${word}"]: ${top.m || top.meaning}`,
-          type: top.t || top.type || ''
+          type: top.t || top.type || (analyzedRev && analyzedRev.type) || ''
         };
       }
+    }
+    if (!data && typeof japaneseEngine !== 'undefined' && japaneseEngine.analyze) {
+      data = japaneseEngine.analyze(word, word, 0);
     }
     if (!data && typeof lookupJapaneseWord !== 'undefined') {
       data = lookupJapaneseWord(word);
     }
     if (!data) {
       data = { word, reading: word, meaning: 'Từ vựng tiếng Nhật' };
+    }
+
+    const rawR = data.reading || '';
+    const hiraR = typeof katakanaToHiragana === 'function' ? katakanaToHiragana(rawR) : rawR;
+    const kataR = typeof hiraganaToKatakana === 'function' ? hiraganaToKatakana(hiraR) : '';
+    let readingDisplay = '';
+    if (currentSettings.showReading !== false && (hiraR || rawR)) {
+      if (currentSettings.readingFormat === 'katakana') {
+        readingDisplay = kataR || rawR;
+      } else if ((currentSettings.readingFormat === 'both' || currentSettings.showKatakana === true) && kataR && kataR !== (hiraR || rawR)) {
+        readingDisplay = `${hiraR || rawR} (${kataR})`;
+      } else {
+        readingDisplay = hiraR || rawR;
+      }
+    } else if (currentSettings.showKatakana === true && kataR) {
+      readingDisplay = kataR;
     }
 
     let tagsHtml = '';
@@ -1065,6 +1270,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (currentSettings.showHanViet && data.hanviet) {
       tagsHtml += `<span class="preview-tag-hv">Âm HV: ${escapeHtml(data.hanviet)}</span>`;
     }
+    if (currentSettings.showOnKunRule !== false && data.onKunRule && data.onKunRule.badge) {
+      tagsHtml += `<span style="background:rgba(168,85,247,0.2);color:#d8b4fe;font-size:10px;padding:2px 6px;border-radius:4px;">${escapeHtml(data.onKunRule.badge)}</span>`;
+    }
     if (data.type) {
       tagsHtml += `<span style="background:rgba(16,185,129,0.2);color:#6ee7b7;font-size:10px;padding:2px 6px;border-radius:4px;">${escapeHtml(data.type)}</span>`;
     }
@@ -1073,7 +1281,7 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="preview-result">
         <div class="preview-head">
           <div>
-            ${currentSettings.showReading !== false && data.reading ? `<span class="preview-reading">${escapeHtml(data.reading)}</span>` : ''}
+            ${readingDisplay ? `<span class="preview-reading">${escapeHtml(readingDisplay)}</span>` : ''}
             <div class="preview-word">${escapeHtml(data.word)}</div>
           </div>
           <button class="preview-action-btn" id="preview-audio-btn" title="Nghe phát âm">🔊</button>

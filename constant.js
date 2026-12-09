@@ -59,6 +59,9 @@
         DEFAULT_SPEECH_PITCH: 1.0,
         DEFAULT_AI_PROVIDER: 'gemini',
         DEFAULT_AI_MODEL: 'gemini-flash-latest',
+        DEFAULT_WHISPER_PRESET: 'openai',
+        DEFAULT_WHISPER_ENDPOINT: 'http://127.0.0.1:8000/v1/audio/transcriptions',
+        DEFAULT_WHISPER_MODEL: 'Systran/faster-whisper-small',
         DEFAULT_DECKS: ['Mặc định', 'Từ vựng JLPT', 'IT & Công nghệ', 'Đời sống & Manga']
     };
 
@@ -67,11 +70,18 @@
         allowQuickSearchWhenDisabled: true,
         activationMode: 'always', // 'always' | 'shift' | 'alt'
         showReading: true,
+        showKatakana: true,
+        readingFormat: 'hiragana',
         showRomaji: true,
         showHanViet: true,
         showMeaning: true,
         showKanjiBreakdown: true,
+        showOnKunRule: true,
         showPitchAccent: true,
+        showAnkiBtn: false,
+        showCopyBtn: false,
+        showLookupBtn: false,
+        showPinBtn: true,
         enableVisualHighlight: true,
         enableSelectionTranslate: true,
         enableOnlineFallback: true,
@@ -100,6 +110,18 @@
         // === Video Subtitle Hover Settings ===
         enableSubtitleHover: true,
         autoPauseVideoOnHover: false,
+
+        // === Live Audio Recognition (Local Whisper + TabCapture) ===
+        whisperPreset: CONFIG.DEFAULT_WHISPER_PRESET,
+        whisperEndpoint: CONFIG.DEFAULT_WHISPER_ENDPOINT,
+        whisperModel: CONFIG.DEFAULT_WHISPER_MODEL,
+        whisperDirection: 'ja-vi', // 'ja-vi' | 'vi-ja' | 'auto'
+        whisperShowTranslation: true,
+        whisperShowFurigana: true,
+        whisperShowRomaji: false,
+        whisperUseAiTranslation: false,
+        whisperSilenceThreshold: 0.012,
+        whisperMaxChunkSec: 5.0,
 
         // === Feedback / Báo lỗi ===
         feedbackWebhookUrl: '',

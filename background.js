@@ -12,11 +12,18 @@ const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFA
     allowQuickSearchWhenDisabled: true,
     activationMode: 'always',
     showReading: true,
+    showKatakana: true,
+    readingFormat: 'hiragana',
     showRomaji: true,
     showHanViet: true,
     showMeaning: true,
     showKanjiBreakdown: true,
+    showOnKunRule: true,
     showPitchAccent: true,
+    showAnkiBtn: false,
+    showCopyBtn: false,
+    showLookupBtn: false,
+    showPinBtn: true,
     enableVisualHighlight: true,
     enableSelectionTranslate: true,
     enableOnlineFallback: true,
@@ -39,9 +46,322 @@ const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFA
     ankiModelName: 'Basic',
     enableSubtitleHover: true,
     autoPauseVideoOnHover: false,
+    whisperPreset: 'openai',
+    whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
+    whisperModel: 'Systran/faster-whisper-small',
+    whisperDirection: 'ja-vi',
+    whisperShowTranslation: true,
+    whisperShowFurigana: true,
+    whisperShowRomaji: false,
+    whisperUseAiTranslation: false,
+    whisperSilenceThreshold: 0.012,
+    whisperMaxChunkSec: 5.0,
     feedbackWebhookUrl: '',
     activeDeck: 'Mặc định'
   };
+
+const LIVE_TRANSLATION_CACHE = new Map();
+const liveCaptionState = {
+  active: false,
+  paused: false,
+  tabId: null,
+  tabTitle: '',
+  startedAt: 0,
+  lastError: '',
+  segmentSeq: 0,
+  config: null
+};
+
+function hasJapaneseCharacters(text) {
+  return /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(String(text || ''));
+}
+
+function hasVietnameseCharacters(text) {
+  return /[àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]/i.test(String(text || ''));
+}
+
+function setLiveTranslationCache(key, value, maxSize = 150) {
+  if (LIVE_TRANSLATION_CACHE.has(key)) {
+    LIVE_TRANSLATION_CACHE.delete(key);
+  } else if (LIVE_TRANSLATION_CACHE.size >= maxSize) {
+    const firstKey = LIVE_TRANSLATION_CACHE.keys().next().value;
+    if (firstKey !== undefined) LIVE_TRANSLATION_CACHE.delete(firstKey);
+  }
+  LIVE_TRANSLATION_CACHE.set(key, value);
+}
+
+function getLiveCaptionSnapshot() {
+  return {
+    active: liveCaptionState.active,
+    paused: liveCaptionState.paused,
+    tabId: liveCaptionState.tabId,
+    tabTitle: liveCaptionState.tabTitle,
+    startedAt: liveCaptionState.startedAt,
+    lastError: liveCaptionState.lastError,
+    config: liveCaptionState.config
+  };
+}
+
+function broadcastLiveCaptionState(extraTabId = null) {
+  const payload = { action: 'LIVE_CAPTION_STATE', state: getLiveCaptionSnapshot() };
+  const targetIds = new Set();
+  if (liveCaptionState.tabId) targetIds.add(liveCaptionState.tabId);
+  if (extraTabId) targetIds.add(extraTabId);
+  targetIds.forEach((tid) => {
+    chrome.tabs.sendMessage(tid, payload).catch(() => {});
+  });
+  chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_STATUS_BROADCAST', state: getLiveCaptionSnapshot() }).catch(() => {});
+}
+
+async function ensureOffscreenDocument() {
+  if (chrome.runtime && typeof chrome.runtime.getContexts === 'function') {
+    const existing = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT']
+    });
+    if (existing && existing.length > 0) return;
+  }
+
+  try {
+    await chrome.offscreen.createDocument({
+      url: 'offscreen/offscreen.html',
+      reasons: ['USER_MEDIA', 'AUDIO_PLAYBACK'],
+      justification: 'Thu âm âm thanh tab video để nhận diện phụ đề song ngữ Nhật-Việt qua Whisper cục bộ.'
+    });
+  } catch (err) {
+    if (!err || !/single offscreen/i.test(String(err.message || ''))) {
+      throw err;
+    }
+  }
+}
+
+async function closeOffscreenDocumentIfOpen() {
+  if (!chrome.offscreen || typeof chrome.offscreen.closeDocument !== 'function') return;
+  try {
+    if (chrome.runtime && typeof chrome.runtime.getContexts === 'function') {
+      const existing = await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT']
+      });
+      if (!existing || existing.length === 0) return;
+    }
+    await chrome.offscreen.closeDocument();
+  } catch (_) {}
+}
+
+function getTabCaptureStreamId(targetTabId) {
+  return new Promise((resolve, reject) => {
+    if (!chrome.tabCapture || typeof chrome.tabCapture.getMediaStreamId !== 'function') {
+      reject(new Error('Trình duyệt không hỗ trợ chrome.tabCapture.getMediaStreamId.'));
+      return;
+    }
+    try {
+      chrome.tabCapture.getMediaStreamId({ targetTabId }, (streamId) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+        } else if (!streamId) {
+          reject(new Error('Không lấy được MediaStreamId cho tab này.'));
+        } else {
+          resolve(streamId);
+        }
+      });
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function stopLiveCaption() {
+  const previousTabId = liveCaptionState.tabId;
+  try {
+    await chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_STOP_CAPTURE' }).catch(() => {});
+  } catch (_) {}
+  await closeOffscreenDocumentIfOpen();
+
+  liveCaptionState.active = false;
+  liveCaptionState.paused = false;
+  liveCaptionState.tabId = null;
+  liveCaptionState.tabTitle = '';
+  liveCaptionState.startedAt = 0;
+
+  broadcastLiveCaptionState(previousTabId);
+  return { success: true, state: getLiveCaptionSnapshot() };
+}
+
+async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || !tab.id) {
+    return { success: false, error: 'Không tìm thấy tab đang mở để thu âm.' };
+  }
+
+  const tabUrl = String(tab.url || '');
+  if (/^(chrome|edge|about|devtools|view-source|chrome-extension):/i.test(tabUrl) || /chromewebstore\.google\.com|chrome\.google\.com\/webstore/i.test(tabUrl)) {
+    return { success: false, error: 'Không thể thu âm trên trang hệ thống của trình duyệt. Hãy mở trang có video (YouTube, Netflix, web học tập...).' };
+  }
+
+  if (liveCaptionState.active) {
+    await stopLiveCaption();
+  }
+
+  const settingsRes = await new Promise(r => chrome.storage.local.get(['jpSettings'], r));
+  const savedSettings = settingsRes?.jpSettings || DEFAULT_SETTINGS;
+  const config = {
+    whisperPreset: savedSettings.whisperPreset || 'openai',
+    whisperEndpoint: savedSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions',
+    whisperModel: savedSettings.whisperModel || 'Systran/faster-whisper-small',
+    whisperDirection: savedSettings.whisperDirection || 'ja-vi',
+    whisperShowTranslation: savedSettings.whisperShowTranslation !== false,
+    whisperShowFurigana: savedSettings.whisperShowFurigana !== false,
+    whisperShowRomaji: savedSettings.whisperShowRomaji === true,
+    whisperUseAiTranslation: savedSettings.whisperUseAiTranslation === true,
+    whisperSilenceThreshold: savedSettings.whisperSilenceThreshold || 0.012,
+    whisperMaxChunkSec: savedSettings.whisperMaxChunkSec || 5.0,
+    ...(overrideConfig || {})
+  };
+
+  try {
+    const streamId = await getTabCaptureStreamId(tab.id);
+    await ensureOffscreenDocument();
+
+    const startRes = await chrome.runtime.sendMessage({
+      target: 'offscreen',
+      action: 'OFFSCREEN_START_CAPTURE',
+      streamId,
+      config
+    });
+
+    if (!startRes || !startRes.success) {
+      await closeOffscreenDocumentIfOpen();
+      return {
+        success: false,
+        error: (startRes && startRes.error) || 'Không thể khởi động luồng thu âm trong Offscreen Document.'
+      };
+    }
+
+    liveCaptionState.active = true;
+    liveCaptionState.paused = false;
+    liveCaptionState.tabId = tab.id;
+    liveCaptionState.tabTitle = tab.title || '';
+    liveCaptionState.startedAt = Date.now();
+    liveCaptionState.lastError = '';
+    liveCaptionState.segmentSeq = 0;
+    liveCaptionState.config = config;
+
+    broadcastLiveCaptionState();
+    return { success: true, state: getLiveCaptionSnapshot() };
+  } catch (err) {
+    await closeOffscreenDocumentIfOpen();
+    const rawMsg = err && err.message ? err.message : String(err || '');
+    const friendlyMsg = /invoked|activeTab|permission/i.test(rawMsg)
+      ? 'Hãy bấm mở Popup ZYNO Nihon hoặc nhấn phím tắt Alt+L trên tab video để cấp quyền thu âm tab.'
+      : (rawMsg || 'Không thể bắt đầu thu âm tab.');
+    return { success: false, error: friendlyMsg };
+  }
+}
+
+function buildSilentWavBlob(durationMs = 250, sampleRate = 16000) {
+  const numSamples = Math.floor((sampleRate * durationMs) / 1000);
+  const dataBytes = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+  const writeStr = (off, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+async function testLocalWhisperConnection(cfg = {}) {
+  const preset = cfg.whisperPreset || 'openai';
+  let endpoint = String(cfg.whisperEndpoint || '').trim();
+  if (!endpoint) {
+    endpoint = preset === 'whispercpp'
+      ? 'http://127.0.0.1:8080/inference'
+      : 'http://127.0.0.1:8000/v1/audio/transcriptions';
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(endpoint);
+  } catch (_) {
+    return { success: false, error: 'URL Whisper endpoint không hợp lệ.' };
+  }
+
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    return { success: false, error: 'Chỉ hỗ trợ giao thức HTTP/HTTPS.' };
+  }
+
+  const origin = parsedUrl.origin;
+  const isWhisperCpp = preset === 'whispercpp' || /\/inference\/?$/i.test(endpoint);
+
+  // 1. Check /health or /v1/models first for fast status
+  for (const probePath of (isWhisperCpp ? ['/health', '/'] : ['/health', '/v1/models'])) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(`${origin}${probePath}`, { method: 'GET', signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        if (probePath === '/v1/models') {
+          const data = await res.json().catch(() => null);
+          const models = Array.isArray(data?.data) ? data.data.map(m => m.id).filter(Boolean) : [];
+          return {
+            success: true,
+            message: models.length > 0
+              ? `Sẵn sàng (${models.slice(0, 2).join(', ')})`
+              : 'Đã kết nối máy chủ Whisper cục bộ!',
+            models
+          };
+        }
+        return { success: true, message: 'Đã kết nối máy chủ Whisper cục bộ!' };
+      }
+    } catch (err) {
+      if (err && err.name !== 'AbortError' && /Failed to fetch|NetworkError|ECONNREFUSED/i.test(String(err.message || ''))) {
+        return {
+          success: false,
+          error: `Không kết nối được tới ${origin}. Hãy chạy Whisper server trên máy trước.`
+        };
+      }
+    }
+  }
+
+  // 2. Fallback: send a tiny 250ms silent WAV to verify the transcription endpoint directly
+  try {
+    const formData = new FormData();
+    formData.append('file', buildSilentWavBlob(250), 'probe.wav');
+    if (isWhisperCpp) {
+      formData.append('temperature', '0.0');
+      formData.append('response_format', 'json');
+    } else {
+      if (cfg.whisperModel) formData.append('model', String(cfg.whisperModel).trim());
+      formData.append('response_format', 'json');
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(endpoint, { method: 'POST', body: formData, signal: controller.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      return { success: true, message: 'Whisper endpoint phản hồi tốt!' };
+    }
+    const errText = await res.text().catch(() => '');
+    return { success: false, error: `HTTP ${res.status}${errText ? `: ${errText.slice(0, 80)}` : ''}` };
+  } catch (err) {
+    return {
+      success: false,
+      error: `Không kết nối được tới ${endpoint}. Hãy kiểm tra cổng và CORS của server.`
+    };
+  }
+}
 
 // Cập nhật Badge trên biểu tượng Extension
 function updateBadge(enabled) {
@@ -126,12 +446,115 @@ chrome.commands.onCommand.addListener((command) => {
           allowWhenDisabled
         }).catch(() => {});
       });
+    } else if (command === 'toggle-live-caption') {
+      if (liveCaptionState.active && liveCaptionState.tabId === tabId) {
+        stopLiveCaption();
+      } else {
+        startLiveCaptionForTab(tabId).then((res) => {
+          if (!res || !res.success) {
+            chrome.tabs.sendMessage(tabId, {
+              action: 'LIVE_CAPTION_ERROR',
+              error: (res && res.error) || 'Không thể bật nhận diện âm thanh.'
+            }).catch(() => {});
+          }
+        });
+      }
     }
   });
 });
 
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (liveCaptionState.active && liveCaptionState.tabId === tabId) {
+    stopLiveCaption();
+  }
+});
+
+async function performGoogleTranslate(text, sl = 'ja', tl = 'vi') {
+  const clean = String(text || '').trim();
+  if (!clean) return { success: false, error: 'Empty query' };
+
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&dt=bd&dt=rm&q=${encodeURIComponent(clean)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    return { success: true, data };
+  } catch (err) {
+    clearTimeout(timer);
+    return { success: false, error: err.message };
+  }
+}
+
+function extractGoogleTranslatePlainText(data) {
+  if (!data || !Array.isArray(data[0])) return '';
+  return data[0].map(item => (item && item[0]) || '').filter(Boolean).join('').trim();
+}
+
+function resolveLiveCaptionLanguages(text, detectedLanguage, directionSetting) {
+  if (directionSetting === 'ja-vi') {
+    return { sourceLang: 'ja', targetLang: 'vi' };
+  }
+  if (directionSetting === 'vi-ja') {
+    return { sourceLang: 'vi', targetLang: 'ja' };
+  }
+  const det = String(detectedLanguage || '').toLowerCase();
+  if (hasJapaneseCharacters(text) || det === 'ja' || det === 'japanese') {
+    return { sourceLang: 'ja', targetLang: 'vi' };
+  }
+  if (hasVietnameseCharacters(text) || det === 'vi' || det === 'vietnamese') {
+    return { sourceLang: 'vi', targetLang: 'ja' };
+  }
+  if (det && det !== 'ja' && det !== 'vi') {
+    return { sourceLang: det, targetLang: 'vi' };
+  }
+  return { sourceLang: 'ja', targetLang: 'vi' };
+}
+
+async function translateLiveCaptionText(text, sourceLang, targetLang, config = {}) {
+  const clean = String(text || '').trim();
+  if (!clean) return { translatedText: '', provider: '' };
+
+  const useAi = Boolean(config.whisperUseAiTranslation);
+  const cacheKey = `${sourceLang}->${targetLang}:${useAi ? 'ai' : 'google'}:${clean}`;
+  if (LIVE_TRANSLATION_CACHE.has(cacheKey)) {
+    return LIVE_TRANSLATION_CACHE.get(cacheKey);
+  }
+
+  if (useAi && (sourceLang === 'ja' || sourceLang === 'vi')) {
+    const aiRes = await performAiChatRequest({
+      task: 'translate',
+      text: clean,
+      direction: sourceLang === 'vi' ? 'vi-ja' : 'ja-vi'
+    });
+    if (aiRes && aiRes.success && aiRes.result) {
+      const out = {
+        translatedText: aiRes.result.trim(),
+        provider: aiRes.providerName || 'AI'
+      };
+      setLiveTranslationCache(cacheKey, out);
+      return out;
+    }
+  }
+
+  const gRes = await performGoogleTranslate(clean, sourceLang, targetLang);
+  if (gRes && gRes.success && gRes.data) {
+    const translatedText = extractGoogleTranslatePlainText(gRes.data);
+    if (translatedText) {
+      const out = { translatedText, provider: 'Google Translate' };
+      setLiveTranslationCache(cacheKey, out);
+      return out;
+    }
+  }
+
+  return { translatedText: '', provider: '' };
+}
+
 // Lắng nghe yêu cầu từ Content Scripts & Popups
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || msg.target === 'offscreen') return false;
   // 1. Mở trang Flashcards & Sổ tay toàn màn hình
   if (msg.action === 'OPEN_FLASHCARDS') {
     chrome.tabs.create({ url: chrome.runtime.getURL('flashcards.html') });
@@ -199,366 +622,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return false;
     }
 
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&dt=bd&dt=rm&q=${encodeURIComponent(text)}`;
-    
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-
-    fetch(url, { signal: controller.signal })
-      .then(res => {
-        clearTimeout(timer);
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      })
-      .then(data => {
-        sendResponse({ success: true, data: data });
-      })
-      .catch(err => {
-        clearTimeout(timer);
-        sendResponse({ success: false, error: err.message });
-      });
-
+    performGoogleTranslate(text, sl, tl).then(sendResponse);
     return true;
-  }
-
-  // Helpers chuẩn hóa & tự phục hồi mô hình Google Gemini qua ModelService.ListModels
-  const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
-  const DEPRECATED_GEMINI_MODEL_MAP = {
-    'gemini-1.5-flash': DEFAULT_GEMINI_MODEL,
-    'gemini-1.5-flash-001': DEFAULT_GEMINI_MODEL,
-    'gemini-1.5-flash-002': DEFAULT_GEMINI_MODEL,
-    'gemini-1.5-flash-latest': DEFAULT_GEMINI_MODEL,
-    'gemini-1.5-flash-8b': 'gemini-2.5-flash-lite',
-    'gemini-1.5-pro': 'gemini-2.5-pro',
-    'gemini-1.5-pro-001': 'gemini-2.5-pro',
-    'gemini-1.5-pro-002': 'gemini-2.5-pro',
-    'gemini-1.5-pro-latest': 'gemini-pro-latest',
-    'gemini-1.0-pro': 'gemini-pro-latest',
-    'gemini-pro': 'gemini-pro-latest'
-  };
-
-  function normalizeGeminiModelId(rawModel) {
-    const clean = String(rawModel || '').trim().replace(/^models\//i, '');
-    if (!clean) return DEFAULT_GEMINI_MODEL;
-    return DEPRECATED_GEMINI_MODEL_MAP[clean.toLowerCase()] || clean;
-  }
-
-  function isGeminiModelNotFoundError(status, errMsg) {
-    return status === 404 || /not found|not supported for generateContent|ListModels/i.test(String(errMsg || ''));
-  }
-
-  function scoreGeminiModel(id, requestedModel = '') {
-    const lower = id.toLowerCase();
-    const wantsPro = /\bpro\b|-pro/i.test(requestedModel);
-    const wantsLite = /lite/i.test(requestedModel);
-    const verMatch = lower.match(/^gemini-(\d+(?:\.\d+)?)/);
-    const verScore = verMatch ? Math.round(parseFloat(verMatch[1]) * 100) : 0;
-    const isExp = /-(exp|experimental|preview|thinking)/.test(lower);
-
-    if (wantsPro) {
-      if (lower === 'gemini-pro-latest') return 2000;
-      if (lower.includes('-pro') && !isExp) return 1500 + verScore;
-    } else if (wantsLite) {
-      if (lower === 'gemini-flash-lite-latest') return 2000;
-      if (lower.includes('flash-lite') && !isExp) return 1500 + verScore;
-    } else {
-      if (lower === 'gemini-flash-latest') return 2000;
-      if (lower.includes('flash') && !lower.includes('lite') && !isExp) return 1500 + verScore;
-    }
-
-    if (lower.includes('flash-lite') && !isExp) return 1200 + verScore;
-    if (lower.includes('flash') && !isExp) return 1100 + verScore;
-    if (lower.includes('pro') && !isExp) return 900 + verScore;
-    if (lower.includes('flash')) return 700 + verScore;
-    return 500 + verScore;
-  }
-
-  async function fetchAvailableGeminiModels(apiKey, requestedModel = '') {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`;
-      const res = await fetch(url, { method: 'GET', signal: controller.signal });
-      clearTimeout(timer);
-      if (!res.ok) return [];
-      const data = await res.json().catch(() => ({}));
-      const rawModels = Array.isArray(data?.models) ? data.models : [];
-
-      const textModels = rawModels
-        .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-        .map(m => ({
-          id: String(m.name || '').replace(/^models\//i, ''),
-          displayName: m.displayName || ''
-        }))
-        .filter(m => m.id && !/embedding|imagen|veo|aqa|tts|audio|live|robotics|computer-use|image|banana|gemma/i.test(m.id));
-
-      textModels.sort((a, b) => scoreGeminiModel(b.id, requestedModel) - scoreGeminiModel(a.id, requestedModel));
-      return textModels;
-    } catch (_) {
-      clearTimeout(timer);
-      return [];
-    }
-  }
-
-  async function callGeminiGenerateContent(apiKey, targetModel, fullText, maxOutputTokens) {
-    const cleanModel = String(targetModel || DEFAULT_GEMINI_MODEL).replace(/^models\//i, '');
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
-    try {
-      const res = await fetch(geminiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: fullText }] }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens
-          }
-        }),
-        signal: controller.signal
-      });
-      clearTimeout(timer);
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        return {
-          ok: false,
-          status: res.status,
-          errMsg: errData?.error?.message || `HTTP ${res.status}`,
-          model: cleanModel
-        };
-      }
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts
-        ?.map(p => p?.text || '')
-        .join('')
-        .trim() || '';
-      return { ok: true, status: res.status, text, model: cleanModel };
-    } catch (err) {
-      clearTimeout(timer);
-      throw err;
-    }
   }
 
   // 5. Universal AI Chat Request Proxy (Hỗ trợ Gemini, OpenAI, Claude, DeepSeek, Groq, Custom API)
   // Xử lý vượt CORS và Content Security Policy trên mọi trang web
   if (msg.action === 'AI_CHAT_REQUEST') {
-    (async () => {
-      try {
-        const settingsRes = await new Promise(r => chrome.storage.local.get(['jpSettings'], r));
-        const currentSettings = settingsRes?.jpSettings || DEFAULT_SETTINGS;
-
-        const provider = (msg.provider || currentSettings.aiProvider || (currentSettings.translationEngine === 'gemini' ? 'gemini' : 'gemini')).toLowerCase();
-        let apiKey = (msg.apiKey !== undefined ? msg.apiKey : (currentSettings.aiApiKey || currentSettings.geminiApiKey || '')).trim();
-        let model = (msg.model || currentSettings.aiModel || '').trim();
-        const customEndpoint = (msg.customEndpoint !== undefined ? msg.customEndpoint : (currentSettings.aiCustomEndpoint || '')).trim();
-        const task = msg.task || 'translate';
-        const text = (msg.text || '').trim();
-        const direction = msg.direction || 'auto';
-
-        // Gán model mặc định theo provider nếu chưa có
-        if (!model) {
-          if (provider === 'gemini') model = DEFAULT_GEMINI_MODEL;
-          else if (provider === 'openai') model = 'gpt-4o-mini';
-          else if (provider === 'claude') model = 'claude-3-5-haiku-20241022';
-          else if (provider === 'deepseek') model = 'deepseek-chat';
-          else if (provider === 'groq') model = 'llama-3.3-70b-versatile';
-          else model = 'qwen2.5:7b';
-        }
-
-        // Kiểm tra API Key (trừ khi dùng Ollama localhost)
-        const isLocalHost = provider === 'custom' && (customEndpoint.includes('localhost') || customEndpoint.includes('127.0.0.1'));
-        if (!apiKey && !isLocalHost) {
-          sendResponse({
-            success: false,
-            error: `Chưa cấu hình API Key cho ${provider.toUpperCase()}. Vui lòng vào Cài đặt để nhập key.`
-          });
-          return;
-        }
-
-        // Xây dựng Prompts theo từng tác vụ học tiếng Nhật
-        let systemPrompt = '';
-        let userPrompt = '';
-
-        if (task === 'test_connection') {
-          systemPrompt = 'You are an AI assistant in ZYNO Nihon Chrome Extension.';
-          userPrompt = 'Respond with "OK: Connection successful" in 6 words or less.';
-        } else if (task === 'translate') {
-          const isVi = direction === 'vi-ja' || (direction !== 'ja-vi' && /[àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]/i.test(text));
-          systemPrompt = 'Bạn là chuyên gia dịch thuật Nhật - Việt xuất sắc, am hiểu sâu sắc văn hóa Nhật, sắc thái trợ từ và kính ngữ (Sonkeigo, Kenjougo, Teineigo).';
-          userPrompt = isVi
-            ? `Hãy dịch chính xác câu/đoạn tiếng Việt sau sang tiếng Nhật tự nhiên, chuẩn xác và đúng ngữ cảnh nhất. Chỉ trả về duy nhất nội dung câu dịch tiếng Nhật, không kèm giải thích hay thêm dấu ngoặc kép:\n\n${text}`
-            : `Hãy dịch chính xác câu tiếng Nhật sau sang tiếng Việt tự nhiên và chuẩn nghĩa nhất (chú ý số đếm, lượng từ, Hiragana/Katakana và kính ngữ). Chỉ trả về duy nhất nội dung câu dịch tiếng Việt, không kèm giải thích hay thêm dấu ngoặc kép:\n\n${text}`;
-        } else if (task === 'grammar') {
-          systemPrompt = 'Bạn là giảng viên chuyên ngữ tiếng Nhật và chuyên gia luyện thi JLPT hàng đầu.';
-          userPrompt = `Hãy phân tích chi tiết ngữ pháp, cấu trúc và sắc thái cho câu tiếng Nhật sau:\n"${text}"\n\nĐịnh dạng trả về rõ ràng bằng tiếng Việt theo các phần sau:\n1. 🎯 Dịch nghĩa hoàn chỉnh\n2. 🧩 Bóc tách thành phần & Trợ từ (Chủ ngữ, Vị ngữ, phân tích vai trò từng trợ từ は, が, を, に, で, と, も...)\n3. 📚 Điểm ngữ pháp JLPT trọng tâm (Nêu tên mẫu ngữ pháp, cấp độ JLPT nếu có, và thể chia của động từ/tính từ)\n4. 💡 Sắc thái văn phong (Lịch sự Desu/Masu, thân mật Tameguchi, hay kính ngữ...)`;
-        } else if (task === 'explain_word') {
-          systemPrompt = 'Bạn là từ điển sống tiếng Nhật chuyên sâu JLPT.';
-          userPrompt = `Hãy giải thích chi tiết từ vựng/cụm từ tiếng Nhật sau: "${text}"\n\nĐịnh dạng trả về súc tích bằng tiếng Việt:\n1. 🎌 Cách đọc (Hiragana/Katakana) & Âm Hán-Việt & Cấp độ JLPT (nếu có)\n2. 💡 Ý nghĩa chính xác & Sắc thái sử dụng (Khi nào nên dùng, từ đồng nghĩa hoặc phân biệt nếu có)\n3. 🔗 Cụm từ thông dụng đi kèm (Collocations)\n4. 📝 2 câu ví dụ thực tế kèm cách đọc Hiragana và dịch tiếng Việt`;
-        } else if (task === 'proofread') {
-          systemPrompt = 'Bạn là chuyên gia hiệu đính tiếng Nhật bản xứ.';
-          userPrompt = `Hãy kiểm tra, sửa lỗi ngữ pháp, trợ từ và tối ưu hóa câu tiếng Nhật sau để tự nhiên nhất như người Nhật bản xứ:\n"${text}"\n\nĐịnh dạng trả về:\n1. ✅ Câu chuẩn tự nhiên\n2. 🔍 Nhận xét & Sửa lỗi cụ thể\n3. 💡 Cách diễn đạt thay thế (Lịch sự hoặc Thân mật)`;
-        } else {
-          systemPrompt = msg.systemPrompt || 'Bạn là trợ lý AI học tiếng Nhật thông minh.';
-          userPrompt = msg.prompt || text;
-        }
-
-        let resultText = '';
-        let providerName = provider;
-        let availableModels = null;
-
-        // 1. Google Gemini API (kèm tự động dò & phục hồi model qua ListModels nếu model cũ bị gỡ)
-        if (provider === 'gemini') {
-          providerName = 'Google Gemini';
-          const requestedRawModel = model;
-          model = normalizeGeminiModelId(model);
-          const wasDeprecatedNormalized = model !== requestedRawModel.replace(/^models\//i, '');
-          const fullText = systemPrompt ? `${systemPrompt}\n\n${userPrompt}` : userPrompt;
-          const maxTokens = task === 'test_connection' ? 512 : (task === 'translate' ? 1024 : 2048);
-
-          let geminiRes = await callGeminiGenerateContent(apiKey, model, fullText, maxTokens);
-          let resolvedViaFallback = false;
-
-          if (!geminiRes.ok && isGeminiModelNotFoundError(geminiRes.status, geminiRes.errMsg)) {
-            availableModels = await fetchAvailableGeminiModels(apiKey, requestedRawModel);
-            for (const candidate of availableModels.slice(0, 4)) {
-              if (candidate.id === model) continue;
-              const retryRes = await callGeminiGenerateContent(apiKey, candidate.id, fullText, maxTokens);
-              if (retryRes.ok && retryRes.text) {
-                geminiRes = retryRes;
-                model = retryRes.model;
-                resolvedViaFallback = true;
-                break;
-              }
-            }
-          } else if (task === 'test_connection' && geminiRes.ok) {
-            availableModels = await fetchAvailableGeminiModels(apiKey, model);
-          }
-
-          if (!geminiRes.ok) {
-            throw new Error(`Gemini: ${geminiRes.errMsg}`);
-          }
-          resultText = geminiRes.text;
-
-          // Tự động cập nhật settings nếu model lưu cũ đã lỗi thời hoặc vừa tự phục hồi sang model khả dụng
-          if (
-            (wasDeprecatedNormalized || resolvedViaFallback) &&
-            currentSettings &&
-            currentSettings.aiModel !== model
-          ) {
-            chrome.storage.local.set({ jpSettings: { ...currentSettings, aiModel: model } }, () => {});
-          }
-
-        // 2. Anthropic Claude API
-        } else if (provider === 'claude') {
-          providerName = 'Anthropic Claude';
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 20000);
-
-          const res = await fetch('https://api.anthropic.com/v1/messages', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-api-key': apiKey,
-              'anthropic-version': '2023-06-01',
-              'anthropic-dangerous-direct-browser-access': 'true'
-            },
-            body: JSON.stringify({
-              model: model,
-              system: systemPrompt,
-              messages: [{ role: 'user', content: userPrompt }],
-              max_tokens: task === 'translate' ? 400 : 1200,
-              temperature: 0.2
-            }),
-            signal: controller.signal
-          });
-          clearTimeout(timer);
-
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            const errMsg = errData?.error?.message || `HTTP ${res.status}`;
-            throw new Error(`Claude: ${errMsg}`);
-          }
-          const data = await res.json();
-          resultText = data?.content?.[0]?.text?.trim() || '';
-
-        // 3. OpenAI / DeepSeek / Groq / Custom (OpenAI-compatible)
-        } else {
-          let endpoint = '';
-          if (provider === 'openai') {
-            providerName = 'OpenAI';
-            endpoint = 'https://api.openai.com/v1/chat/completions';
-          } else if (provider === 'deepseek') {
-            providerName = 'DeepSeek';
-            endpoint = 'https://api.deepseek.com/chat/completions';
-          } else if (provider === 'groq') {
-            providerName = 'Groq';
-            endpoint = 'https://api.groq.com/openai/v1/chat/completions';
-          } else {
-            providerName = 'Custom AI';
-            endpoint = customEndpoint || 'https://openrouter.ai/api/v1/chat/completions';
-            if (endpoint.endsWith('/')) endpoint = endpoint.slice(0, -1);
-            if (!endpoint.endsWith('/chat/completions')) {
-              endpoint += endpoint.endsWith('/v1') ? '/chat/completions' : '/v1/chat/completions';
-            }
-          }
-
-          const headers = { 'Content-Type': 'application/json' };
-          if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-          if (endpoint.includes('openrouter.ai')) {
-            headers['HTTP-Referer'] = 'https://zyno.top/products/zyno-nihon';
-            headers['X-Title'] = 'ZYNO Nihon';
-          }
-
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 20000);
-
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: headers,
-            body: JSON.stringify({
-              model: model,
-              messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt }
-              ],
-              temperature: 0.2,
-              max_tokens: task === 'translate' ? 400 : 1200
-            }),
-            signal: controller.signal
-          });
-          clearTimeout(timer);
-
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            const errMsg = errData?.error?.message || errData?.message || `HTTP ${res.status}`;
-            throw new Error(`${providerName}: ${errMsg}`);
-          }
-          const data = await res.json();
-          resultText = data?.choices?.[0]?.message?.content?.trim() || data?.response?.trim() || '';
-        }
-
-        if (!resultText) {
-          throw new Error('Mô hình AI không trả về phản hồi hoặc nội dung rỗng.');
-        }
-
-        sendResponse({
-          success: true,
-          result: resultText,
-          provider: provider,
-          providerName: providerName,
-          model: model,
-          task: task,
-          ...(Array.isArray(availableModels) && availableModels.length > 0 ? { availableModels } : {})
-        });
-
-      } catch (err) {
-        sendResponse({
-          success: false,
-          error: err.message || 'Lỗi không xác định khi kết nối với AI API.'
-        });
-      }
-    })();
+    performAiChatRequest(msg).then(sendResponse);
     return true;
   }
 
@@ -603,4 +674,463 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })();
     return true;
   }
+
+  // 7. Live Audio Video Subtitles (TabCapture + Local Whisper + Ja<->Vi Translation)
+  if (msg.action === 'WHISPER_TEST_CONNECTION') {
+    testLocalWhisperConnection(msg.config || {}).then(sendResponse);
+    return true;
+  }
+
+  if (msg.action === 'LIVE_CAPTION_GET_STATE') {
+    sendResponse({ success: true, state: getLiveCaptionSnapshot() });
+    return false;
+  }
+
+  if (msg.action === 'LIVE_CAPTION_START') {
+    (async () => {
+      let targetTabId = msg.tabId || (sender && sender.tab && sender.tab.id);
+      if (!targetTabId) {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        targetTabId = tabs && tabs[0] && tabs[0].id;
+      }
+      const res = await startLiveCaptionForTab(targetTabId, msg.config || {});
+      sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (msg.action === 'LIVE_CAPTION_STOP') {
+    stopLiveCaption().then(sendResponse);
+    return true;
+  }
+
+  if (msg.action === 'LIVE_CAPTION_SET_PAUSED') {
+    const nextPaused = Boolean(msg.paused);
+    liveCaptionState.paused = nextPaused;
+    chrome.runtime.sendMessage({
+      target: 'offscreen',
+      action: 'OFFSCREEN_SET_PAUSED',
+      paused: nextPaused
+    }).catch(() => {});
+    broadcastLiveCaptionState();
+    sendResponse({ success: true, state: getLiveCaptionSnapshot() });
+    return false;
+  }
+
+  if (msg.action === 'LIVE_CAPTION_UPDATE_CONFIG') {
+    const nextCfg = { ...(liveCaptionState.config || {}), ...(msg.config || {}) };
+    liveCaptionState.config = nextCfg;
+    if (liveCaptionState.active) {
+      chrome.runtime.sendMessage({
+        target: 'offscreen',
+        action: 'OFFSCREEN_UPDATE_CONFIG',
+        config: nextCfg
+      }).catch(() => {});
+      broadcastLiveCaptionState();
+    }
+    sendResponse({ success: true, state: getLiveCaptionSnapshot() });
+    return false;
+  }
+
+  if (msg.action === 'OFFSCREEN_AUDIO_LEVEL') {
+    if (liveCaptionState.active && liveCaptionState.tabId) {
+      chrome.tabs.sendMessage(liveCaptionState.tabId, {
+        action: 'LIVE_CAPTION_AUDIO_LEVEL',
+        level: msg.level,
+        isSpeaking: msg.isSpeaking
+      }).catch(() => {});
+    }
+    return false;
+  }
+
+  if (msg.action === 'OFFSCREEN_CAPTURE_ERROR') {
+    liveCaptionState.lastError = msg.error || 'Lỗi Whisper cục bộ.';
+    if (liveCaptionState.tabId) {
+      chrome.tabs.sendMessage(liveCaptionState.tabId, {
+        action: 'LIVE_CAPTION_ERROR',
+        error: liveCaptionState.lastError
+      }).catch(() => {});
+    }
+    chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_STATUS_BROADCAST', state: getLiveCaptionSnapshot() }).catch(() => {});
+    return false;
+  }
+
+  if (msg.action === 'OFFSCREEN_STREAM_ENDED') {
+    stopLiveCaption();
+    return false;
+  }
+
+  if (msg.action === 'OFFSCREEN_TRANSCRIPTION_RESULT') {
+    if (!liveCaptionState.active || !liveCaptionState.tabId) return false;
+    (async () => {
+      const targetTabId = liveCaptionState.tabId;
+      const cfg = liveCaptionState.config || {};
+      const cleanText = String(msg.text || '').trim();
+      if (!cleanText) return;
+
+      const { sourceLang, targetLang } = resolveLiveCaptionLanguages(
+        cleanText,
+        msg.detectedLanguage,
+        cfg.whisperDirection || 'ja-vi'
+      );
+
+      let translatedText = '';
+      let translationProvider = '';
+      if (cfg.whisperShowTranslation !== false) {
+        const tr = await translateLiveCaptionText(cleanText, sourceLang, targetLang, cfg);
+        translatedText = tr.translatedText || '';
+        translationProvider = tr.provider || '';
+      }
+
+      if (!liveCaptionState.active || liveCaptionState.tabId !== targetTabId) return;
+      liveCaptionState.lastError = '';
+
+      const segment = {
+        id: ++liveCaptionState.segmentSeq,
+        sourceText: cleanText,
+        translatedText,
+        japaneseText: sourceLang === 'ja' ? cleanText : (targetLang === 'ja' ? translatedText : ''),
+        vietnameseText: sourceLang === 'vi' ? cleanText : (targetLang === 'vi' ? translatedText : ''),
+        sourceLang,
+        targetLang,
+        direction: `${sourceLang}-${targetLang}`,
+        detectedLanguage: msg.detectedLanguage || '',
+        translationProvider,
+        durationMs: msg.durationMs || 0,
+        latencyMs: msg.latencyMs || 0,
+        capturedAt: msg.capturedAt || Date.now()
+      };
+
+      chrome.tabs.sendMessage(targetTabId, {
+        action: 'LIVE_CAPTION_SUBTITLE',
+        segment
+      }).catch(() => {});
+    })();
+    return false;
+  }
 });
+
+// Helpers chuẩn hóa & tự phục hồi mô hình Google Gemini qua ModelService.ListModels
+const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
+const DEPRECATED_GEMINI_MODEL_MAP = {
+  'gemini-1.5-flash': DEFAULT_GEMINI_MODEL,
+  'gemini-1.5-flash-001': DEFAULT_GEMINI_MODEL,
+  'gemini-1.5-flash-002': DEFAULT_GEMINI_MODEL,
+  'gemini-1.5-flash-latest': DEFAULT_GEMINI_MODEL,
+  'gemini-1.5-flash-8b': 'gemini-2.5-flash-lite',
+  'gemini-1.5-pro': 'gemini-2.5-pro',
+  'gemini-1.5-pro-001': 'gemini-2.5-pro',
+  'gemini-1.5-pro-002': 'gemini-2.5-pro',
+  'gemini-1.5-pro-latest': 'gemini-pro-latest',
+  'gemini-1.0-pro': 'gemini-pro-latest',
+  'gemini-pro': 'gemini-pro-latest'
+};
+
+function normalizeGeminiModelId(rawModel) {
+  const clean = String(rawModel || '').trim().replace(/^models\//i, '');
+  if (!clean) return DEFAULT_GEMINI_MODEL;
+  return DEPRECATED_GEMINI_MODEL_MAP[clean.toLowerCase()] || clean;
+}
+
+function isGeminiModelNotFoundError(status, errMsg) {
+  return status === 404 || /not found|not supported for generateContent|ListModels/i.test(String(errMsg || ''));
+}
+
+function scoreGeminiModel(id, requestedModel = '') {
+  const lower = id.toLowerCase();
+  const wantsPro = /\bpro\b|-pro/i.test(requestedModel);
+  const wantsLite = /lite/i.test(requestedModel);
+  const verMatch = lower.match(/^gemini-(\d+(?:\.\d+)?)/);
+  const verScore = verMatch ? Math.round(parseFloat(verMatch[1]) * 100) : 0;
+  const isExp = /-(exp|experimental|preview|thinking)/.test(lower);
+
+  if (wantsPro) {
+    if (lower === 'gemini-pro-latest') return 2000;
+    if (lower.includes('-pro') && !isExp) return 1500 + verScore;
+  } else if (wantsLite) {
+    if (lower === 'gemini-flash-lite-latest') return 2000;
+    if (lower.includes('flash-lite') && !isExp) return 1500 + verScore;
+  } else {
+    if (lower === 'gemini-flash-latest') return 2000;
+    if (lower.includes('flash') && !lower.includes('lite') && !isExp) return 1500 + verScore;
+  }
+
+  if (lower.includes('flash-lite') && !isExp) return 1200 + verScore;
+  if (lower.includes('flash') && !isExp) return 1100 + verScore;
+  if (lower.includes('pro') && !isExp) return 900 + verScore;
+  if (lower.includes('flash')) return 700 + verScore;
+  return 500 + verScore;
+}
+
+async function fetchAvailableGeminiModels(apiKey, requestedModel = '') {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`;
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => ({}));
+    const rawModels = Array.isArray(data?.models) ? data.models : [];
+
+    const textModels = rawModels
+      .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map(m => ({
+        id: String(m.name || '').replace(/^models\//i, ''),
+        displayName: m.displayName || ''
+      }))
+      .filter(m => m.id && !/embedding|imagen|veo|aqa|tts|audio|live|robotics|computer-use|image|banana|gemma/i.test(m.id));
+
+    textModels.sort((a, b) => scoreGeminiModel(b.id, requestedModel) - scoreGeminiModel(a.id, requestedModel));
+    return textModels;
+  } catch (_) {
+    clearTimeout(timer);
+    return [];
+  }
+}
+
+async function callGeminiGenerateContent(apiKey, targetModel, fullText, maxOutputTokens) {
+  const cleanModel = String(targetModel || DEFAULT_GEMINI_MODEL).replace(/^models\//i, '');
+  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const res = await fetch(geminiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: fullText }] }],
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens
+        }
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      return {
+        ok: false,
+        status: res.status,
+        errMsg: errData?.error?.message || `HTTP ${res.status}`,
+        model: cleanModel
+      };
+    }
+    const data = await res.json();
+    const text = data?.candidates?.[0]?.content?.parts
+      ?.map(p => p?.text || '')
+      .join('')
+      .trim() || '';
+    return { ok: true, status: res.status, text, model: cleanModel };
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
+  }
+}
+
+async function performAiChatRequest(msg = {}) {
+  try {
+    const settingsRes = await new Promise(r => chrome.storage.local.get(['jpSettings'], r));
+    const currentSettings = settingsRes?.jpSettings || DEFAULT_SETTINGS;
+
+    const provider = (msg.provider || currentSettings.aiProvider || (currentSettings.translationEngine === 'gemini' ? 'gemini' : 'gemini')).toLowerCase();
+    const apiKey = (msg.apiKey !== undefined ? msg.apiKey : (currentSettings.aiApiKey || currentSettings.geminiApiKey || '')).trim();
+    let model = (msg.model || currentSettings.aiModel || '').trim();
+    const customEndpoint = (msg.customEndpoint !== undefined ? msg.customEndpoint : (currentSettings.aiCustomEndpoint || '')).trim();
+    const task = msg.task || 'translate';
+    const text = (msg.text || '').trim();
+    const direction = msg.direction || 'auto';
+
+    if (!model) {
+      if (provider === 'gemini') model = DEFAULT_GEMINI_MODEL;
+      else if (provider === 'openai') model = 'gpt-4o-mini';
+      else if (provider === 'claude') model = 'claude-3-5-haiku-20241022';
+      else if (provider === 'deepseek') model = 'deepseek-chat';
+      else if (provider === 'groq') model = 'llama-3.3-70b-versatile';
+      else model = 'qwen2.5:7b';
+    }
+
+    const isLocalHost = provider === 'custom' && (customEndpoint.includes('localhost') || customEndpoint.includes('127.0.0.1'));
+    if (!apiKey && !isLocalHost) {
+      return {
+        success: false,
+        error: `Chưa cấu hình API Key cho ${provider.toUpperCase()}. Vui lòng vào Cài đặt để nhập key.`
+      };
+    }
+
+    let systemPrompt = '';
+    let userPrompt = '';
+
+    if (task === 'test_connection') {
+      systemPrompt = 'You are an AI assistant in ZYNO Nihon Chrome Extension.';
+      userPrompt = 'Respond with "OK: Connection successful" in 6 words or less.';
+    } else if (task === 'translate') {
+      const isVi = direction === 'vi-ja' || (direction !== 'ja-vi' && hasVietnameseCharacters(text));
+      systemPrompt = 'Bạn là chuyên gia dịch thuật Nhật - Việt xuất sắc, am hiểu sâu sắc văn hóa Nhật, sắc thái trợ từ và kính ngữ (Sonkeigo, Kenjougo, Teineigo).';
+      userPrompt = isVi
+        ? `Hãy dịch chính xác câu/đoạn tiếng Việt sau sang tiếng Nhật tự nhiên, chuẩn xác và đúng ngữ cảnh nhất. Chỉ trả về duy nhất nội dung câu dịch tiếng Nhật, không kèm giải thích hay thêm dấu ngoặc kép:\n\n${text}`
+        : `Hãy dịch chính xác câu tiếng Nhật sau sang tiếng Việt tự nhiên và chuẩn nghĩa nhất (chú ý số đếm, lượng từ, Hiragana/Katakana và kính ngữ). Chỉ trả về duy nhất nội dung câu dịch tiếng Việt, không kèm giải thích hay thêm dấu ngoặc kép:\n\n${text}`;
+    } else if (task === 'grammar') {
+      systemPrompt = 'Bạn là giảng viên chuyên ngữ tiếng Nhật và chuyên gia luyện thi JLPT hàng đầu.';
+      userPrompt = `Hãy phân tích chi tiết ngữ pháp, cấu trúc và sắc thái cho câu tiếng Nhật sau:\n"${text}"\n\nĐịnh dạng trả về rõ ràng bằng tiếng Việt theo các phần sau:\n1. 🎯 Dịch nghĩa hoàn chỉnh\n2. 🧩 Bóc tách thành phần & Trợ từ (Chủ ngữ, Vị ngữ, phân tích vai trò từng trợ từ は, が, を, に, で, と, も...)\n3. 📚 Điểm ngữ pháp JLPT trọng tâm (Nêu tên mẫu ngữ pháp, cấp độ JLPT nếu có, và thể chia của động từ/tính từ)\n4. 💡 Sắc thái văn phong (Lịch sự Desu/Masu, thân mật Tameguchi, hay kính ngữ...)`;
+    } else if (task === 'explain_word') {
+      systemPrompt = 'Bạn là từ điển sống tiếng Nhật chuyên sâu JLPT.';
+      userPrompt = `Hãy giải thích chi tiết từ vựng/cụm từ tiếng Nhật sau: "${text}"\n\nĐịnh dạng trả về súc tích bằng tiếng Việt:\n1. 🎌 Cách đọc (Hiragana/Katakana) & Âm Hán-Việt & Cấp độ JLPT (nếu có)\n2. 💡 Ý nghĩa chính xác & Sắc thái sử dụng (Khi nào nên dùng, từ đồng nghĩa hoặc phân biệt nếu có)\n3. 🔗 Cụm từ thông dụng đi kèm (Collocations)\n4. 📝 2 câu ví dụ thực tế kèm cách đọc Hiragana và dịch tiếng Việt`;
+    } else if (task === 'proofread') {
+      systemPrompt = 'Bạn là chuyên gia hiệu đính tiếng Nhật bản xứ.';
+      userPrompt = `Hãy kiểm tra, sửa lỗi ngữ pháp, trợ từ và tối ưu hóa câu tiếng Nhật sau để tự nhiên nhất như người Nhật bản xứ:\n"${text}"\n\nĐịnh dạng trả về:\n1. ✅ Câu chuẩn tự nhiên\n2. 🔍 Nhận xét & Sửa lỗi cụ thể\n3. 💡 Cách diễn đạt thay thế (Lịch sự hoặc Thân mật)`;
+    } else {
+      systemPrompt = msg.systemPrompt || 'Bạn là trợ lý AI học tiếng Nhật thông minh.';
+      userPrompt = msg.prompt || text;
+    }
+
+    let resultText = '';
+    let providerName = provider;
+    let availableModels = null;
+
+    if (provider === 'gemini') {
+      providerName = 'Google Gemini';
+      const requestedRawModel = model;
+      model = normalizeGeminiModelId(model);
+      const wasDeprecatedNormalized = model !== requestedRawModel.replace(/^models\//i, '');
+      const fullText = systemPrompt ? `${systemPrompt}\n\n${userPrompt}` : userPrompt;
+      const maxTokens = task === 'test_connection' ? 512 : (task === 'translate' ? 1024 : 2048);
+
+      let geminiRes = await callGeminiGenerateContent(apiKey, model, fullText, maxTokens);
+      let resolvedViaFallback = false;
+
+      if (!geminiRes.ok && isGeminiModelNotFoundError(geminiRes.status, geminiRes.errMsg)) {
+        availableModels = await fetchAvailableGeminiModels(apiKey, requestedRawModel);
+        for (const candidate of availableModels.slice(0, 4)) {
+          if (candidate.id === model) continue;
+          const retryRes = await callGeminiGenerateContent(apiKey, candidate.id, fullText, maxTokens);
+          if (retryRes.ok && retryRes.text) {
+            geminiRes = retryRes;
+            model = retryRes.model;
+            resolvedViaFallback = true;
+            break;
+          }
+        }
+      } else if (task === 'test_connection' && geminiRes.ok) {
+        availableModels = await fetchAvailableGeminiModels(apiKey, model);
+      }
+
+      if (!geminiRes.ok) {
+        throw new Error(`Gemini: ${geminiRes.errMsg}`);
+      }
+      resultText = geminiRes.text;
+
+      if (
+        (wasDeprecatedNormalized || resolvedViaFallback) &&
+        currentSettings &&
+        currentSettings.aiModel !== model
+      ) {
+        chrome.storage.local.set({ jpSettings: { ...currentSettings, aiModel: model } }, () => {});
+      }
+    } else if (provider === 'claude') {
+      providerName = 'Anthropic Claude';
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true'
+        },
+        body: JSON.stringify({
+          model: model,
+          system: systemPrompt,
+          messages: [{ role: 'user', content: userPrompt }],
+          max_tokens: task === 'translate' ? 400 : 1200,
+          temperature: 0.2
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        const errMsg = errData?.error?.message || `HTTP ${res.status}`;
+        throw new Error(`Claude: ${errMsg}`);
+      }
+      const data = await res.json();
+      resultText = data?.content?.[0]?.text?.trim() || '';
+    } else {
+      let endpoint = '';
+      if (provider === 'openai') {
+        providerName = 'OpenAI';
+        endpoint = 'https://api.openai.com/v1/chat/completions';
+      } else if (provider === 'deepseek') {
+        providerName = 'DeepSeek';
+        endpoint = 'https://api.deepseek.com/chat/completions';
+      } else if (provider === 'groq') {
+        providerName = 'Groq';
+        endpoint = 'https://api.groq.com/openai/v1/chat/completions';
+      } else {
+        providerName = 'Custom AI';
+        endpoint = customEndpoint || 'https://openrouter.ai/api/v1/chat/completions';
+        if (endpoint.endsWith('/')) endpoint = endpoint.slice(0, -1);
+        if (!endpoint.endsWith('/chat/completions')) {
+          endpoint += endpoint.endsWith('/v1') ? '/chat/completions' : '/v1/chat/completions';
+        }
+      }
+
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+      if (endpoint.includes('openrouter.ai')) {
+        headers['HTTP-Referer'] = 'https://zyno.top/products/zyno-nihon';
+        headers['X-Title'] = 'ZYNO Nihon';
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({
+          model: model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ],
+          temperature: 0.2,
+          max_tokens: task === 'translate' ? 400 : 1200
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        const errMsg = errData?.error?.message || errData?.message || `HTTP ${res.status}`;
+        throw new Error(`${providerName}: ${errMsg}`);
+      }
+      const data = await res.json();
+      resultText = data?.choices?.[0]?.message?.content?.trim() || data?.response?.trim() || '';
+    }
+
+    if (!resultText) {
+      throw new Error('Mô hình AI không trả về phản hồi hoặc nội dung rỗng.');
+    }
+
+    return {
+      success: true,
+      result: resultText,
+      provider: provider,
+      providerName: providerName,
+      model: model,
+      task: task,
+      ...(Array.isArray(availableModels) && availableModels.length > 0 ? { availableModels } : {})
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: err.message || 'Lỗi không xác định khi kết nối với AI API.'
+    };
+  }
+}

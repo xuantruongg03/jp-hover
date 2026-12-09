@@ -24,7 +24,267 @@ class JapaneseEngine {
   }
 
   /**
-   * Tách và tìm từ tiếng Nhật tại vị trí con trỏ trong đoạn văn bản (hỗ trợ cả Số đếm + Lượng từ như 3人, 100円, 5本)
+   * Khởi tạo bộ tách từ và bảng bộ nhớ đệm phân đoạn câu thông minh
+   */
+  _ensureTokenizerHelpers() {
+    if (!this.clauseTokenCache) {
+      this.clauseTokenCache = new Map();
+    }
+  }
+
+  /**
+   * Kiểm tra xem một cụm ứng viên có vi phạm ranh giới trợ từ hoặc copula vô nghĩa hay không
+   */
+  _evaluatePhraseCandidate(sub) {
+    if (!sub) return null;
+    const len = sub.length;
+
+    const PARTICLES = new Set([
+      'は', 'が', 'を', 'に', 'で', 'へ', 'と', 'も', 'か', 'の',
+      'から', 'まで', 'より', 'ので', 'のに', 'けど', 'けれど', 'けれども',
+      'ね', 'よ', 'な', 'わ', 'ぞ', 'ぜ', 'さ'
+    ]);
+    const EDGE_PARTICLES = new Set(['は', 'が', 'を', 'に', 'で', 'へ', 'と', 'も', 'か', 'の', 'ね', 'よ', 'な', 'わ']);
+
+    const findExact = typeof findDictionaryEntry === 'function' ? findDictionaryEntry : null;
+    const lookupWord = typeof lookupJapaneseWord === 'function' ? lookupJapaneseWord : null;
+    const lookupGram = typeof lookupGrammarPattern === 'function' ? lookupGrammarPattern : null;
+
+    if (len === 1) {
+      if (PARTICLES.has(sub)) return { word: sub, score: 30, kind: 'particle' };
+      if (lookupWord && lookupWord(sub)) return { word: sub, score: 20, kind: 'dict' };
+      if (/^[0-9０-９]$/.test(sub)) return { word: sub, score: -30, kind: 'digit' };
+      return { word: sub, score: -49, kind: 'char' };
+    }
+
+    const exact = findExact ? findExact(sub) : null;
+    const gramStrict = lookupGram ? lookupGram(sub, { strict: true }) : null;
+
+    // 1. Bảo vệ ranh giới Copula (không gộp Danh từ/Katakana/Đại từ + です/だ/でした như "コーヒーです", "天気です")
+    const copulaMatch = sub.match(/^(.*)(です|でした|だ)$/);
+    if (copulaMatch) {
+      const stem = copulaMatch[1];
+      if (stem.length > 0 && !exact) {
+        const stemEntry = findExact ? findExact(stem) : (lookupWord ? lookupWord(stem) : null);
+        const stemPos = stemEntry ? ((stemEntry.item ? stemEntry.item.pos : stemEntry.pos) || '') : '';
+        const isAdjOrDesireStem = /(?:い|たい|ない|かった|くない|くなかった|そう|らしい)$/.test(stem) &&
+          !/(?:綺麗|きれい|嫌い|きらい|幸い|さいわい)$/.test(stem) &&
+          !/^(?:n|pn|num|adj-na|adv)/.test(stemPos);
+        const isNounLike = /^(?:n|pn|num|adj-na|adv)/.test(stemPos) ||
+          /^[0-9０-９一-龯\u30A0-\u30FFーa-zA-Z]+$/.test(stem);
+        if (!isAdjOrDesireStem && isNounLike) {
+          return null;
+        }
+      }
+    }
+
+    const dictRes = lookupWord ? lookupWord(sub) : null;
+
+    // 2. Bảo vệ ranh giới Trợ từ ở đầu hoặc cuối cụm
+    if (!exact && !gramStrict) {
+      const firstCh = sub[0];
+      const lastCh = sub[len - 1];
+
+      if (EDGE_PARTICLES.has(firstCh)) {
+        // Chỉ cho phép nếu từ gốc thực sự bắt đầu bằng chính âm đó (ví dụ: がんばっています -> 頑張る [がんばる])
+        const validKanaStart = dictRes && dictRes.baseReading && dictRes.baseReading.startsWith(firstCh) && dictRes.baseWord && dictRes.baseWord.length >= 2;
+        if (!validKanaStart) {
+          return null;
+        }
+      }
+
+      if (EDGE_PARTICLES.has(lastCh)) {
+        // Chỉ cho phép kết thúc bằng で nếu đó là đuôi chia động từ (飲んで, 泳いで, 諦めないで)
+        const isVerbDeForm = lastCh === 'で' && dictRes && dictRes.grammarTags && dictRes.grammarTags.length > 0 &&
+          !/^(?:n|pn|num|adj-na)/.test(dictRes.pos || '');
+        if (!isVerbDeForm) {
+          return null;
+        }
+      }
+
+      // Chỉ chặn liên từ nhiều chữ (ので, のに, から, まで, けど...) nếu không thuộc từ gốc/từ điển
+      if (!dictRes) {
+        const inner = sub.slice(1, -1);
+        if (/[はがをにでへともの]/.test(inner) || /(ので|のに|から|まで|けど|けれど)/.test(sub)) {
+          return null;
+        }
+      } else {
+        const conjMatch = sub.match(/(ので|のに|から|まで|けど|けれど)/);
+        if (conjMatch && (!dictRes.baseWord || !dictRes.baseWord.includes(conjMatch[1])) && (!dictRes.baseReading || !dictRes.baseReading.includes(conjMatch[1]))) {
+          return null;
+        }
+      }
+    }
+
+    // 3. Tính điểm ưu tiên cho ứng viên hợp lệ
+    if (exact && !exact.isKanaMatch) {
+      return { word: sub, score: 100 * len - 20, kind: 'exact' };
+    }
+    if (exact && exact.isKanaMatch) {
+      return { word: sub, score: 100 * len - 24, kind: 'kana-dict' };
+    }
+    if (dictRes) {
+      const depthPenalty = Array.isArray(dictRes.grammarTags) ? dictRes.grammarTags.length : 0;
+      return { word: sub, score: 100 * len - 30 - depthPenalty, kind: 'deinflect' };
+    }
+
+    const numInfo = this.parseNumberAndCounter ? this.parseNumberAndCounter(sub, sub, 0) : null;
+    if (numInfo) {
+      return { word: sub, score: 100 * len - 25, kind: 'number' };
+    }
+
+    if (gramStrict) {
+      return { word: sub, score: 95 * len - 35, kind: 'grammar' };
+    }
+
+    // Cụm Katakana liền mạch (ví dụ: スカイツリー, プラットフォーム) không bị tách lẻ
+    if (/^[\u30A0-\u30FFー]{2,16}$/.test(sub)) {
+      return { word: sub, score: 105 * len - 50, kind: 'katakana' };
+    }
+
+    return null;
+  }
+
+  /**
+   * Phân đoạn một mệnh đề tiếng Nhật thành các từ/cụm có nghĩa bằng quy hoạch động (DP)
+   * @param {string} clause
+   * @returns {Array<{word: string, start: number, end: number}>}
+   */
+  tokenizeJapaneseClause(clause) {
+    if (!clause) return [];
+    this._ensureTokenizerHelpers();
+
+    if (this.clauseTokenCache.has(clause)) {
+      const cached = this.clauseTokenCache.get(clause);
+      this.clauseTokenCache.delete(clause);
+      this.clauseTokenCache.set(clause, cached);
+      return cached;
+    }
+
+    const n = clause.length;
+    const bestScore = new Array(n + 1).fill(-Infinity);
+    const bestNext = new Array(n + 1).fill(n);
+    bestScore[n] = 0;
+
+    // Thu thập ranh giới fallback từ Intl.Segmenter cho các từ không có trong từ điển
+    const segLengthsAt = new Map();
+    if (this.segmenter) {
+      try {
+        for (const seg of this.segmenter.segment(clause)) {
+          if (seg.segment.length > 1) {
+            segLengthsAt.set(seg.index, seg.segment.length);
+          }
+        }
+      } catch (_) {}
+    }
+
+    for (let i = n - 1; i >= 0; i--) {
+      const maxLen = Math.min(16, n - i);
+      const segFallbackLen = segLengthsAt.get(i) || 0;
+
+      for (let len = 1; len <= maxLen; len++) {
+        const sub = clause.slice(i, i + len);
+        let cand = this._evaluatePhraseCandidate(sub);
+
+        if (!cand && segFallbackLen === len) {
+          cand = { word: sub, score: 30 * len - 50, kind: 'segmenter' };
+        }
+        if (!cand) continue;
+
+        const candidateTotal = cand.score + bestScore[i + len];
+        if (candidateTotal > bestScore[i]) {
+          bestScore[i] = candidateTotal;
+          bestNext[i] = i + len;
+        }
+      }
+
+      if (bestScore[i] === -Infinity) {
+        bestScore[i] = -49 + bestScore[i + 1];
+        bestNext[i] = i + 1;
+      }
+    }
+
+    const tokens = [];
+    let pos = 0;
+    while (pos < n) {
+      const nextPos = bestNext[pos] > pos ? bestNext[pos] : pos + 1;
+      tokens.push({
+        word: clause.slice(pos, nextPos),
+        start: pos,
+        end: nextPos
+      });
+      pos = nextPos;
+    }
+
+    if (this.clauseTokenCache.size >= 150) {
+      const oldest = this.clauseTokenCache.keys().next().value;
+      if (oldest !== undefined) this.clauseTokenCache.delete(oldest);
+    }
+    this.clauseTokenCache.set(clause, tokens);
+    return tokens;
+  }
+
+  /**
+   * Phân đoạn toàn bộ câu tiếng Nhật (bao gồm dấu câu và khoảng trắng) thành mảng token hoàn chỉnh
+   * @param {string} text
+   * @returns {Array<{word: string, start: number, end: number, isJapanese: boolean}>}
+   */
+  tokenizeJapanese(text) {
+    if (!text || typeof text !== 'string') return [];
+    const tokens = [];
+    const splitRe = /([\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF々〆ヵヶー0-9０-９]+)/g;
+    let lastIdx = 0;
+    let match;
+
+    while ((match = splitRe.exec(text)) !== null) {
+      if (match.index > lastIdx) {
+        tokens.push({
+          word: text.slice(lastIdx, match.index),
+          start: lastIdx,
+          end: match.index,
+          isJapanese: false
+        });
+      }
+      const chunk = match[1];
+      const baseStart = match.index;
+      // Chia thành cửa sổ an toàn tối đa 48 ký tự nếu văn bản liền không dấu câu
+      if (chunk.length <= 48) {
+        const subTokens = this.tokenizeJapaneseClause(chunk);
+        for (const t of subTokens) {
+          tokens.push({
+            word: t.word,
+            start: baseStart + t.start,
+            end: baseStart + t.end,
+            isJapanese: isJapaneseText(t.word) || /[0-9０-９]/.test(t.word)
+          });
+        }
+      } else if (this.segmenter) {
+        for (const seg of this.segmenter.segment(chunk)) {
+          tokens.push({
+            word: seg.segment,
+            start: baseStart + seg.index,
+            end: baseStart + seg.index + seg.segment.length,
+            isJapanese: isJapaneseText(seg.segment) || /[0-9０-９]/.test(seg.segment)
+          });
+        }
+      }
+      lastIdx = splitRe.lastIndex;
+    }
+
+    if (lastIdx < text.length) {
+      tokens.push({
+        word: text.slice(lastIdx),
+        start: lastIdx,
+        end: text.length,
+        isJapanese: false
+      });
+    }
+    return tokens;
+  }
+
+  /**
+   * Tách và tìm từ/cụm từ tiếng Nhật tại vị trí con trỏ trong đoạn văn bản
+   * Hỗ trợ gộp cụm động từ chia đuôi dài, thành ngữ, Katakana ghép và Số đếm + Lượng từ
    */
   getWordAtOffset(text, offset, scanExtend = 0) {
     if (!text || offset < 0) return null;
@@ -39,113 +299,46 @@ class JapaneseEngine {
       return null;
     }
 
-    // Danh sách các hậu tố lượng từ thông dụng
-    const counterRegex = /^(つ|人|日|月|年|時|分|秒|歳|才|本|枚|冊|台|匹|頭|階|杯|足|回|番|円|個|軒|着|通)/;
+    const counterRegex = /^(つ|人|日|月|年|時|分|秒|歳|才|本|枚|冊|台|匹|頭|階|杯|足|回|度|番|円|個|軒|着|通)/;
 
-    // 1. Sử dụng Intl.Segmenter
-    if (this.segmenter) {
-      const segments = Array.from(this.segmenter.segment(text));
-      for (let i = 0; i < segments.length; i++) {
-        const seg = segments[i];
-        const segStart = seg.index;
-        const segEnd = seg.index + seg.segment.length;
+    // 1. Trích xuất mệnh đề liên tục quanh con trỏ (dừng tại dấu câu hoặc khoảng trắng)
+    const isClauseChar = (ch) => isJapaneseText(ch) || /[0-9０-９]/.test(ch);
+    let clauseStart = offset;
+    let clauseEnd = offset + 1;
 
-        if (offset >= segStart && offset < segEnd) {
-          let currentWord = seg.segment.trim();
-          let wordStartIdx = i;
-          let wordEndIdx = i;
+    while (clauseStart > 0 && isClauseChar(text[clauseStart - 1]) && (offset - clauseStart < 24)) {
+      clauseStart--;
+    }
+    while (clauseEnd < text.length && isClauseChar(text[clauseEnd]) && (clauseEnd - offset < 24)) {
+      clauseEnd++;
+    }
 
-          // Nếu đang trỏ vào chữ số: kiểm tra xem token tiếp theo có phải lượng từ không (ví dụ: "3" + "人", "100" + "円")
-          if (/^[0-9０-９]+$/.test(currentWord) && i + 1 < segments.length) {
-            const nextSeg = segments[i + 1].segment;
-            if (counterRegex.test(nextSeg) || isJapaneseText(nextSeg)) {
-              currentWord += nextSeg;
-              wordEndIdx = i + 1;
-            }
+    const clause = text.slice(clauseStart, clauseEnd);
+    const localOffset = offset - clauseStart;
+    const tokens = this.tokenizeJapaneseClause(clause);
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (localOffset >= tok.start && localOffset < tok.end) {
+        if (scanExtend > 0) {
+          let extended = tok.word;
+          for (let step = 1; step <= scanExtend && i + step < tokens.length; step++) {
+            extended += tokens[i + step].word;
           }
-          // Nếu đang trỏ vào lượng từ: kiểm tra xem token trước đó có phải chữ số không (ví dụ: "3" trước "人", "100" trước "円")
-          else if (counterRegex.test(currentWord) && i > 0) {
-            const prevSeg = segments[i - 1].segment;
-            if (/^[0-9０-９]+$/.test(prevSeg)) {
-              currentWord = prevSeg + currentWord;
-              wordStartIdx = i - 1;
-            }
-          }
-
-          // Mở rộng thêm n từ sang phải nếu có scanExtend (Phím D)
-          if (scanExtend > 0) {
-            for (let step = 1; step <= scanExtend && wordEndIdx + step < segments.length; step++) {
-              currentWord += segments[wordEndIdx + step].segment;
-            }
-            return currentWord.trim();
-          }
-
-          if (isJapaneseText(currentWord) || (/^[0-9０-９]+/.test(currentWord) && counterRegex.test(currentWord))) {
-            // Thuật toán quét cửa sổ hai chiều (Bidirectional Window Scanner)
-            // Nhận diện chuẩn xác mọi cụm từ ghép, động từ chia đuôi & mẫu ngữ pháp dài
-            // kể cả khi người dùng rê chuột vào giữa hoặc cuối từ (ví dụ: 手に入れる, 立ち上がった, てはいけない)
-            let bestMatch = currentWord;
-            let maxMatchLen = currentWord.length;
-
-            const minBack = Math.max(0, wordStartIdx - 3);
-            const maxFwd = Math.min(segments.length - 1, wordEndIdx + 5);
-
-            for (let b = minBack; b <= wordStartIdx; b++) {
-              for (let f = wordEndIdx; f <= maxFwd; f++) {
-                if (b === wordStartIdx && f === wordEndIdx) continue;
-
-                let candidate = '';
-                for (let k = b; k <= f; k++) {
-                  candidate += segments[k].segment;
-                }
-                candidate = candidate.trim();
-
-                // Không tự ý nuốt copula phán đoán [です, だ, でした] vào danh từ/đại từ đơn lẻ
-                // (Ví dụ: [何ですか] phải giữ từ chính là [何] để nhận diện đúng âm đọc [なん], không nuốt thành [何です])
-                if (f > wordEndIdx && /^(です|だ|でした)$/.test(segments[f].segment)) {
-                  const baseWithoutCopula = candidate.replace(/(です|だ|でした)$/, '');
-                  if (/^[0-9０-９一-龯a-zA-Z]+$/.test(baseWithoutCopula) || ['何', 'いくら', 'どこ', 'だれ', 'いつ', 'どう'].includes(baseWithoutCopula)) {
-                    continue;
-                  }
-                }
-
-                // Ưu tiên từ vựng/thành ngữ/động từ chia đuôi trong từ điển trước, sau đó tới mẫu ngữ pháp JLPT
-                if (typeof lookupJapaneseWord === 'function' && lookupJapaneseWord(candidate)) {
-                  if (candidate.length > maxMatchLen) {
-                    bestMatch = candidate;
-                    maxMatchLen = candidate.length;
-                  }
-                } else if (typeof lookupGrammarPattern === 'function' && lookupGrammarPattern(candidate)) {
-                  if (candidate.length > maxMatchLen) {
-                    bestMatch = candidate;
-                    maxMatchLen = candidate.length;
-                  }
-                }
-              }
-            }
-
-            return bestMatch;
-          }
+          return extended.trim();
         }
+        const candidate = tok.word.trim();
+        if (isJapaneseText(candidate) || (/^[0-9０-９]+/.test(candidate) && counterRegex.test(candidate))) {
+          return candidate;
+        }
+        return null;
       }
     }
 
-    // 2. Thuật toán fallback quét mở rộng (hỗ trợ cả chữ số + tiếng Nhật)
-    let start = offset;
-    let end = offset;
-
-    while (start > 0 && (isJapaneseText(text[start - 1]) || /[0-9０-９]/.test(text[start - 1])) && (offset - start < 12)) {
-      start--;
+    // 2. Fallback
+    if (isJapaneseText(clause) || (/^[0-9０-９]+/.test(clause) && counterRegex.test(clause))) {
+      return clause.trim();
     }
-    while (end < text.length - 1 && (isJapaneseText(text[end + 1]) || /[0-9０-９]/.test(text[end + 1])) && (end - offset < 12)) {
-      end++;
-    }
-
-    const candidate = text.substring(start, end + 1).trim();
-    if (isJapaneseText(candidate) || (/^[0-9０-９]+/.test(candidate) && counterRegex.test(candidate))) {
-      return candidate;
-    }
-
     return null;
   }
 
@@ -550,7 +743,7 @@ class JapaneseEngine {
     if (!word) return null;
 
     // Pattern: [Số] + [Lượng từ]
-    const match = word.match(/^(\d+|[一二三四五六七八九十百千万億兆]+)(つ|人|日|月|年|時|分|秒|歳|才|本|枚|冊|台|匹|頭|階|杯|足|回|番|円|個|軒|着|通)?$/);
+    const match = word.match(/^(\d+|[一二三四五六七八九十百千万億兆]+)(つ|人|日|月|年|時|分|秒|歳|才|本|枚|冊|台|匹|頭|階|杯|足|回|度|番|円|個|軒|着|通)?$/);
     if (!match) return null;
 
     const numRaw = match[1];
@@ -752,6 +945,9 @@ class JapaneseEngine {
       else if (numVal === 10) reading = 'じゅっかい';
       else reading = `${this.numberToHiragana(numVal)}かい`;
       speechText = reading;
+    } else if (counter === '度') {
+      reading = `${this.numberToHiragana(numVal)}ど`;
+      speechText = reading;
     } else if (counter === '番') {
       reading = `${this.numberToHiragana(numVal)}ばん`;
       speechText = reading;
@@ -785,6 +981,7 @@ class JapaneseEngine {
       '杯': { unit: 'cốc / ly / bát', desc: 'Đếm đồ uống đựng trong cốc/chén' },
       '足': { unit: 'đôi', desc: 'Đếm giày, dép, tất' },
       '回': { unit: 'lần', desc: 'Đếm số lần thực hiện hành động' },
+      '度': { unit: 'lần / độ', desc: 'Đếm số lần hoặc nhiệt độ, góc' },
       '番': { unit: 'số / thứ tự', desc: 'Số thứ tự' },
       '円': { unit: 'Yên', desc: 'Đơn vị tiền tệ Nhật Bản' },
       '個': { unit: 'cái / quả', desc: 'Đếm đồ vật nhỏ, quả' },

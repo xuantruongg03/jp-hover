@@ -11,11 +11,18 @@ const JP_DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.D
     allowQuickSearchWhenDisabled: true, // Cho phép mở bảng tìm kiếm nhanh (Alt+S) kể cả khi tắt tiện ích
     activationMode: 'always', // 'always' | 'shift' | 'alt'
     showReading: true,
+    showKatakana: true,
+    readingFormat: 'hiragana',
     showRomaji: true,
     showHanViet: true,
     showMeaning: true,
     showKanjiBreakdown: true,
+    showOnKunRule: true,
     showPitchAccent: true,
+    showAnkiBtn: false,
+    showCopyBtn: false,
+    showLookupBtn: false,
+    showPinBtn: true,
     enableVisualHighlight: true,
     enableSelectionTranslate: true,
     enableOnlineFallback: true,
@@ -44,6 +51,18 @@ const JP_DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.D
     // === Video Subtitle Hover Settings ===
     enableSubtitleHover: true,
     autoPauseVideoOnHover: false,
+
+    // === Live Audio Recognition (Local Whisper + TabCapture) ===
+    whisperPreset: 'openai',
+    whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
+    whisperModel: 'Systran/faster-whisper-small',
+    whisperDirection: 'ja-vi',
+    whisperShowTranslation: true,
+    whisperShowFurigana: true,
+    whisperShowRomaji: false,
+    whisperUseAiTranslation: false,
+    whisperSilenceThreshold: 0.012,
+    whisperMaxChunkSec: 5.0,
 
     // === Feedback / Báo lỗi ===
     feedbackWebhookUrl: '',
