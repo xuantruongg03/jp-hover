@@ -242,7 +242,7 @@ class CaptionTimeline {
         this.display(current);
       }
     }
-    if (this.scanner || this.busy || this.overlay.config.whisperShowTranslation === false) return;
+    if (this.busy || this.overlay.config.whisperShowTranslation === false) return;
     for (let i = current ? lo - 1 : lo; i < this.rows.length; i++) {
       const row = this.rows[i];
       if (row.start > now + 15) break;

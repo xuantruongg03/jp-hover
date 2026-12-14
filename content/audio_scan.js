@@ -55,7 +55,6 @@ class AudioTranscriptScan {
       }
       if (this.done) return;
       await this.flush();
-      await this.translating;
       if (this.done) return;
       if (!this.rows.length) return this.cancel('Không nhận diện được lời thoại. Đang nghe trực tiếp.');
       this.done = true;
@@ -155,11 +154,8 @@ class AudioTranscriptScan {
     this.rows.push(row);
     this.timeline.tick();
     this.timeline.overlay.syncControlsUI();
-    // Run at most one translation alongside the next Whisper inference.
-    await this.translating;
-    if (!this.done && this.timeline.overlay.config.whisperShowTranslation !== false) {
-      this.translating = this.timeline.translate(row);
-    }
+    // CaptionTimeline translates independently in playback order. A cold
+    // translator (including a model download) must never stall recognition.
   }
 
   wait(ms) {

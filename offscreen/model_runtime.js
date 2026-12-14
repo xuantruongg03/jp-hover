@@ -19,8 +19,10 @@ function configureRuntimeEnv() {
       mjs: `${vendorBase}ort-wasm-simd-threaded.asyncify.mjs`,
       wasm: `${vendorBase}ort-wasm-simd-threaded.asyncify.wasm`
     };
-    // Single-threaded WASM avoids crossOriginIsolated/SharedArrayBuffer requirement in MV3
-    env.backends.onnx.wasm.numThreads = 1;
+    // Whisper and translation can run concurrently. Leave headroom for playback.
+    const cores = navigator.hardwareConcurrency || 1;
+    const threaded = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
+    env.backends.onnx.wasm.numThreads = threaded && cores >= 4 ? 2 : 1;
     env.backends.onnx.wasm.proxy = false;
   }
 }
