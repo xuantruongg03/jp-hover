@@ -1,6 +1,9 @@
 // Logic tương tác Popup Extension, Sổ tay từ vựng & Live Playground (v1.4.0)
 
 document.addEventListener('DOMContentLoaded', () => {
+  const version = globalThis.chrome?.runtime?.getManifest?.().version;
+  if (version) document.getElementById('extension-version').textContent = '(v' + version + ')';
+
   function escapeHtml(str) {
     if (!str) return '';
     return String(str)
@@ -59,6 +62,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const whisperStatusBadge = document.getElementById('whisper-status-badge');
   const selectWhisperDirection = document.getElementById('select-whisper-direction');
   const selectWhisperPreset = document.getElementById('select-whisper-preset');
+  const browserModel = document.getElementById('whisper-browser-model');
+  const browserDevice = document.getElementById('whisper-browser-device');
+  const browserTranslation = document.getElementById('whisper-browser-translation');
+  const optWhisperTimeline = document.getElementById('opt-whisper-timeline');
+  const packButton = document.getElementById('btn-whisper-pack');
+  const packStatus = document.getElementById('whisper-pack-status');
+  let packRequest = 0;
   const whisperEndpointInput = document.getElementById('whisper-endpoint');
   const whisperModelInput = document.getElementById('whisper-model');
   const optWhisperFurigana = document.getElementById('opt-whisper-furigana');
@@ -215,7 +225,11 @@ document.addEventListener('DOMContentLoaded', () => {
     showPinBtn: true,
     enableSubtitleHover: true,
     autoPauseVideoOnHover: false,
-    whisperPreset: 'openai',
+    whisperPreset: 'browser',
+    whisperBrowserModel: 'tiny',
+    whisperBrowserDevice: 'auto',
+    whisperBrowserTranslation: 'local',
+    whisperUseTimeline: true,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
     whisperDirection: 'ja-vi',
@@ -233,6 +247,8 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   let isLiveCaptionActive = false;
+  let popupTabId = null;
+  let switchCaptionTab = false;
 
   let savedWordsList = [];
 
@@ -341,12 +357,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (optSubtitleHover) optSubtitleHover.checked = currentSettings.enableSubtitleHover !== false;
     if (optAutoPauseHover) optAutoPauseHover.checked = currentSettings.autoPauseVideoOnHover === true;
     if (selectWhisperDirection) selectWhisperDirection.value = currentSettings.whisperDirection || 'ja-vi';
-    if (selectWhisperPreset) selectWhisperPreset.value = currentSettings.whisperPreset || 'openai';
+    if (selectWhisperPreset) selectWhisperPreset.value = currentSettings.whisperPreset || 'browser';
+    browserModel.value = currentSettings.whisperBrowserModel;
+    browserDevice.value = currentSettings.whisperBrowserDevice;
+    browserTranslation.value = currentSettings.whisperBrowserTranslation;
+    optWhisperTimeline.checked = currentSettings.whisperUseTimeline !== false;
     if (whisperEndpointInput) whisperEndpointInput.value = currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions';
     if (whisperModelInput) whisperModelInput.value = currentSettings.whisperModel !== undefined ? currentSettings.whisperModel : 'Systran/faster-whisper-small';
     if (optWhisperFurigana) optWhisperFurigana.checked = currentSettings.whisperShowFurigana !== false;
     if (optWhisperTranslate) optWhisperTranslate.checked = currentSettings.whisperShowTranslation !== false;
     if (optWhisperAiTrans) optWhisperAiTrans.checked = currentSettings.whisperUseAiTranslation === true;
+    syncWhisperOptions();
     if (optAnkiEnabled) optAnkiEnabled.checked = currentSettings.ankiEnabled !== false;
     if (ankiDeckName) ankiDeckName.value = currentSettings.ankiDeckName || 'JP Hover Notebook';
     if (ankiModelName) ankiModelName.value = currentSettings.ankiModelName || 'Basic';
@@ -405,28 +426,114 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshLiveCaptionState();
   }
 
+  function syncWhisperOptions() {
+    const browser = selectWhisperPreset.value === 'browser';
+    const local = browser && browserTranslation.value === 'local';
+    btnTestWhisper.hidden = browser;
+    document.getElementById('whisper-server-options').hidden = browser;
+    document.getElementById('whisper-server-guide').hidden = browser;
+    document.getElementById('whisper-browser-options').hidden = !browser;
+    document.getElementById('whisper-translation-options').hidden = !optWhisperTranslate.checked;
+    document.getElementById('whisper-language-pack').hidden = !local;
+    optWhisperAiTrans.closest('label').hidden = local || !optWhisperTranslate.checked;
+    if (local && optWhisperTranslate.checked) checkLanguagePack(false);
+    if (!isLiveCaptionActive) {
+      whisperStatusBadge.textContent = browser ? 'Trên máy · Chưa bật' : 'Chưa kiểm tra';
+      whisperStatusBadge.style.color = '';
+      whisperStatusBadge.title = '';
+    }
+  }
+
+  async function checkLanguagePack(download) {
+    const id = ++packRequest;
+    const direction = selectWhisperDirection.value;
+    const pairs = direction === 'auto' ? ['ja-vi', 'vi-ja'] : [direction];
+    packButton.disabled = true;
+    packStatus.textContent = download ? 'Đang tải, hãy giữ cửa sổ này mở…' : 'Đang kiểm tra…';
+    try {
+      if (!globalThis.Translator) throw new Error();
+      // Chrome may consume the popup's user activation on the first download.
+      // Check the reverse direction again once the shared pack is installed.
+      let needsDownload = false;
+      for (const pair of pairs) {
+        const [sourceLanguage, targetLanguage] = pair.split('-');
+        const options = { sourceLanguage, targetLanguage };
+        const availability = await Translator.availability(options);
+        if (id !== packRequest) return;
+        if (availability === 'unavailable') {
+          packButton.hidden = true;
+          packStatus.textContent = 'Chrome không hỗ trợ chiều dịch này. Tiện ích sẽ dùng M2M100.';
+          return;
+        }
+        if (availability === 'available') continue;
+        if (!download || !navigator.userActivation.isActive) {
+          needsDownload = true;
+          break;
+        }
+        const translator = await Translator.create({
+          ...options,
+          signal: AbortSignal.timeout(120000),
+          monitor(monitor) {
+            monitor.addEventListener('downloadprogress', event => {
+              if (id === packRequest) {
+                packStatus.textContent = 'Đang tải ' + Math.round(event.loaded * 100) + '% · Giữ cửa sổ mở';
+              }
+            });
+          }
+        });
+        translator.destroy();
+      }
+      if (id !== packRequest) return;
+      packButton.hidden = !needsDownload;
+      packStatus.textContent = packButton.hidden
+        ? 'Gói dịch đã sẵn sàng trên máy.'
+        : download ? 'Nhấn tải lần nữa cho chiều dịch còn lại.' : 'Tải một lần và giữ cửa sổ này mở đến khi xong.';
+    } catch (_) {
+      if (id !== packRequest) return;
+      packButton.hidden = !globalThis.Translator;
+      packStatus.textContent = 'Chrome chưa có gói dịch này. Tiện ích sẽ dùng M2M100.';
+    } finally {
+      if (id === packRequest) packButton.disabled = false;
+    }
+  }
+
   function updateLiveCaptionButtonUI(state) {
     isLiveCaptionActive = Boolean(state && state.active);
+    switchCaptionTab = Boolean(isLiveCaptionActive && popupTabId && state.tabId !== popupTabId);
+    for (const field of [selectWhisperPreset, browserModel, browserDevice, whisperModelInput, whisperEndpointInput]) {
+      field.disabled = isLiveCaptionActive;
+    }
+    document.getElementById('whisper-running-note').hidden = !isLiveCaptionActive;
     if (!btnToggleLiveCaption) return;
-    btnToggleLiveCaption.classList.toggle('is-recording', isLiveCaptionActive);
-    if (liveCaptionBtnIcon) liveCaptionBtnIcon.textContent = isLiveCaptionActive ? '⏹️' : '🎙️';
+    btnToggleLiveCaption.classList.toggle('is-recording', isLiveCaptionActive && !switchCaptionTab);
+    if (liveCaptionBtnIcon) liveCaptionBtnIcon.textContent = isLiveCaptionActive && !switchCaptionTab ? '⏹️' : '🎙️';
     if (liveCaptionBtnText) {
-      liveCaptionBtnText.textContent = isLiveCaptionActive
+      liveCaptionBtnText.textContent = switchCaptionTab ? 'Chuyển phụ đề sang tab này (Alt+L)' : isLiveCaptionActive
         ? 'Dừng nhận diện âm thanh video (Alt+L)'
         : 'Bật phụ đề âm thanh tab này (Alt+L)';
     }
     if (state && state.lastError && whisperStatusBadge) {
-      whisperStatusBadge.textContent = `🔴 ${state.lastError.slice(0, 38)}${state.lastError.length > 38 ? '...' : ''}`;
+      whisperStatusBadge.textContent = state.lastError.slice(0, 140);
       whisperStatusBadge.title = state.lastError;
       whisperStatusBadge.style.color = '#ef4444';
+    } else if (whisperStatusBadge) {
+      whisperStatusBadge.title = '';
+      whisperStatusBadge.textContent = isLiveCaptionActive
+        ? (state.paused ? 'Đã tạm dừng' : state.translationStatus ||
+          (state.scanning ? 'Đang quét âm thanh' : state.prepared ? 'Đang dùng bản quét'
+            : state.timeline ? 'Đọc trước · 15 giây' : state.modelStatus || 'Đang nghe')) : 'Chưa bật';
+      whisperStatusBadge.style.color = isLiveCaptionActive ? '#38bdf8' : '';
     }
   }
 
   function refreshLiveCaptionState() {
     if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return;
-    chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_GET_STATE' }, (res) => {
-      if (chrome.runtime.lastError) return;
-      if (res && res.state) updateLiveCaptionButtonUI(res.state);
+    chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
+      popupTabId = tabs?.[0]?.id;
+      chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_GET_STATE' }, (res) => {
+        if (chrome.runtime.lastError) return;
+        if (res && res.state) updateLiveCaptionButtonUI(res.state);
+      });
     });
   }
 
@@ -683,7 +790,11 @@ document.addEventListener('DOMContentLoaded', () => {
       showPinBtn: optShowPinBtn ? optShowPinBtn.checked : true,
       enableSubtitleHover: optSubtitleHover ? optSubtitleHover.checked : true,
       autoPauseVideoOnHover: optAutoPauseHover ? optAutoPauseHover.checked : false,
-      whisperPreset: selectWhisperPreset ? selectWhisperPreset.value : (currentSettings.whisperPreset || 'openai'),
+      whisperPreset: selectWhisperPreset.value,
+      whisperBrowserModel: browserModel.value,
+      whisperBrowserDevice: browserDevice.value,
+      whisperBrowserTranslation: browserTranslation.value,
+      whisperUseTimeline: optWhisperTimeline.checked,
       whisperEndpoint: whisperEndpointInput ? whisperEndpointInput.value.trim() : (currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions'),
       whisperModel: whisperModelInput ? whisperModelInput.value.trim() : (currentSettings.whisperModel || ''),
       whisperDirection: selectWhisperDirection ? selectWhisperDirection.value : (currentSettings.whisperDirection || 'ja-vi'),
@@ -702,6 +813,10 @@ document.addEventListener('DOMContentLoaded', () => {
         action: 'LIVE_CAPTION_UPDATE_CONFIG',
         config: {
           whisperPreset: currentSettings.whisperPreset,
+          whisperBrowserModel: currentSettings.whisperBrowserModel,
+          whisperBrowserDevice: currentSettings.whisperBrowserDevice,
+          whisperBrowserTranslation: currentSettings.whisperBrowserTranslation,
+          whisperUseTimeline: currentSettings.whisperUseTimeline,
           whisperEndpoint: currentSettings.whisperEndpoint,
           whisperModel: currentSettings.whisperModel,
           whisperDirection: currentSettings.whisperDirection,
@@ -742,13 +857,20 @@ document.addEventListener('DOMContentLoaded', () => {
     optReading, optKatakana, optRomaji, optHanviet, optMeaning, optKanjiBreakdown, optOnKunRule,
     optPitchAccent, optVisualHighlight, optSelectionTranslate, optOnlineFallback, optAutoAudio,
     optSubtitleHover, optAutoPauseHover, optAnkiEnabled,
-    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans,
+    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline,
     optShowAnkiBtn, optShowCopyBtn, optShowLookupBtn, optShowPinBtn
   ].forEach(cb => {
     if (cb) cb.addEventListener('change', saveSettings);
   });
 
-  if (selectWhisperDirection) selectWhisperDirection.addEventListener('change', saveSettings);
+  packButton.addEventListener('click', () => checkLanguagePack(true));
+  for (const control of [selectWhisperDirection, browserTranslation, browserModel, browserDevice]) {
+    control.addEventListener('change', () => {
+      syncWhisperOptions();
+      saveSettings();
+    });
+  }
+  optWhisperTranslate.addEventListener('change', syncWhisperOptions);
   if (whisperEndpointInput) whisperEndpointInput.addEventListener('change', saveSettings);
   if (whisperModelInput) whisperModelInput.addEventListener('change', saveSettings);
   if (selectWhisperPreset) {
@@ -759,6 +881,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } else if (p === 'whispercpp' && whisperEndpointInput) {
         whisperEndpointInput.value = 'http://127.0.0.1:8080/inference';
       }
+      syncWhisperOptions();
       saveSettings();
     });
   }
@@ -771,7 +894,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showToastNotification('⚠️ Tính năng thu âm tab cần chạy từ Popup Extension đã cài đặt.');
         return;
       }
-      if (isLiveCaptionActive) {
+      if (isLiveCaptionActive && !switchCaptionTab) {
         chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_STOP' }, (res) => {
           if (res && res.state) updateLiveCaptionButtonUI(res.state);
           showToastNotification('⏹️ Đã dừng nhận diện âm thanh video');
@@ -787,6 +910,10 @@ document.addEventListener('DOMContentLoaded', () => {
           tabId: activeTabId,
           config: {
             whisperPreset: currentSettings.whisperPreset,
+            whisperBrowserModel: currentSettings.whisperBrowserModel,
+            whisperBrowserDevice: currentSettings.whisperBrowserDevice,
+            whisperBrowserTranslation: currentSettings.whisperBrowserTranslation,
+            whisperUseTimeline: currentSettings.whisperUseTimeline,
             whisperEndpoint: currentSettings.whisperEndpoint,
             whisperModel: currentSettings.whisperModel,
             whisperDirection: currentSettings.whisperDirection,
@@ -798,7 +925,7 @@ document.addEventListener('DOMContentLoaded', () => {
           btnToggleLiveCaption.disabled = false;
           if (res && res.success) {
             updateLiveCaptionButtonUI(res.state);
-            showToastNotification('🎙️ Đã bật phụ đề âm thanh Whisper Local!');
+            showToastNotification('🎙️ Đã bật phụ đề âm thanh Whisper!');
           } else {
             const err = (res && res.error) || 'Không thể bắt đầu thu âm tab này.';
             showToastNotification(`⚠️ ${err}`);

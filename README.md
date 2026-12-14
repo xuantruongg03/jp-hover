@@ -29,6 +29,34 @@ Khác biệt hoàn toàn với các phần mềm thương mại đắt đỏ (nh
 
 ## 🌟 2. Ma Trận Tính Năng Đột Phá (Feature Matrix)
 
+### Phụ đề âm thanh Nhật ⇄ Việt
+
+1. Trong popup, mở **Phụ đề âm thanh** và chọn **Trong trình duyệt**. Cài đặt mới dùng chế độ này. Nếu đã lưu cấu hình máy chủ, bạn có thể chuyển qua lại khi đã dừng thu âm.
+2. Chọn chiều dịch và **Trên máy · Tự động**. Nếu thấy nút **Tải gói dịch Chrome**, bấm và giữ popup mở đến khi tải xong. Nếu Chrome Translator chưa sẵn sàng, tiện ích tự tải M2M100 từ Hugging Face khi phát hiện âm thanh hoặc cần dịch phụ đề (khoảng 640 MB dùng chung cho cả hai chiều). Bạn có thể đóng popup trong lúc tải M2M100. Mô hình được lưu vào bộ nhớ đệm để dùng lại khi không có mạng.
+3. Mở tab có video, nhấn **Alt+L** để bật hoặc tắt. Đợi hiện **Whisper · WebGPU** hoặc **Whisper · CPU** rồi phát video. Âm thanh trong lúc tải mô hình sẽ được bỏ qua.
+4. Muốn chuyển phụ đề sang video ở tab khác, nhấn **Alt+L** trên tab đó hoặc chọn **Chuyển phụ đề sang tab này** trong popup. Tiện ích chỉ thu âm một tab mỗi lần.
+
+**Đọc âm thanh trong khi xem video**
+
+1. Chọn **Trong trình duyệt**, chọn chiều dịch và bật **Dịch**. Bấm **Quét nền** trên khung phụ đề. Video vẫn phát với âm lượng, tốc độ và vị trí do bạn điều khiển. Có thể bấm **Dừng quét** bất cứ lúc nào.
+2. Trên YouTube, tiện ích giữ trong RAM tối đa 2 MiB dữ liệu âm thanh WebM/Opus vừa được trình phát nạp cho mỗi luồng, kể từ lúc mở trang. Chỉ khi bấm **Quét nền**, tiện ích mới giải mã dữ liệu này cho Whisper. Không mở thêm trình phát hoặc tải lại video. Ngoài YouTube, chế độ này hỗ trợ tệp Blob cùng nguồn dài tối đa 10 phút, dung lượng tối đa 32 MiB.
+3. Phụ đề xuất hiện theo thời gian phát khi từng câu sẵn sàng. Tiện ích theo dõi tối đa 60 phút từ lúc bật, tùy lượng âm thanh trình phát đã nạp. Máy chậm, tua nhanh hoặc tải mô hình lần đầu có thể khiến vài câu bị trễ hoặc bỏ qua. Nếu không có dữ liệu tương thích, tiện ích quay lại phụ đề có sẵn hoặc nghe trực tiếp. Livestream và nội dung được bảo vệ không hỗ trợ quét nền.
+4. Khi quét xong, văn bản và mốc thời gian được giữ trong bộ nhớ trang cho cùng video. Bấm **Xóa bản quét** để bỏ kết quả. Tải lại hoặc đóng trang sẽ mất bản quét.
+
+**Video có phụ đề** — Bật **Ưu tiên phụ đề có sẵn**. Với YouTube, mở phần mô tả, chọn **Hiện bản chép lời** và chọn đúng ngôn ngữ đang nghe. Khi đọc được bản chép lời hoặc phụ đề HTML5 có mốc thời gian, khung hiện **Đọc trước · 15 giây**. Tiện ích chuẩn bị bản dịch của các câu trong 15 giây sắp tới và hiển thị theo đồng hồ video, kể cả khi tua hoặc đổi tốc độ. Độ chính xác phụ thuộc vào mốc thời gian có sẵn. Chế độ dịch trực tuyến sẽ gửi cả phần văn bản đọc trước cho dịch vụ đã chọn.
+
+**Livestream và video thiếu phụ đề** — Whisper chỉ nhận âm thanh đang phát. Tiện ích chờ khoảng 300 ms khi ngắt câu, xử lý từng đoạn khoảng 2,6 giây khi nói liên tục và điều chỉnh theo tốc độ máy. Việc nhận diện và dịch vẫn cần thêm thời gian. Bản gốc hiện trước. Nếu bản dịch về sau khi chuyển câu, bạn có thể xem lại trong lịch sử. Tắt **Ưu tiên phụ đề có sẵn** nếu bạn luôn muốn nghe từ âm thanh.
+
+Khung phụ đề mặc định nằm giữa phần dưới của video. Kéo thanh trên để đổi vị trí riêng cho từng trình phát trong trang hiện tại. Nhấp đúp vào khoảng trống trên thanh để đặt lại vị trí. Nếu tải gói dịch bị gián đoạn do mạng, tiện ích sẽ thử lại một lần khi có lời thoại sau 15 giây và mạng đã kết nối.
+
+Tiny phù hợp khi cần giảm độ trễ. Base tốn thêm bộ nhớ và thời gian xử lý. Chế độ tự động ưu tiên WebGPU và thử lại bằng CPU nếu GPU lỗi. Khi máy xử lý chậm, các đoạn cũ trong hàng chờ có thể bị bỏ qua để theo kịp video.
+
+Whisper tải dữ liệu mô hình từ Hugging Face lần đầu theo từng mô hình và thiết bị xử lý. Sau đó tiện ích dùng bộ nhớ đệm của Chrome. Việc xóa bộ nhớ đệm hoặc chuyển giữa GPU và CPU có thể cần tải lại. Ở chế độ trình duyệt, âm thanh chỉ được xử lý trên máy. Dịch trực tuyến gửi văn bản cho Google hoặc nhà cung cấp AI đã chọn. Chế độ máy chủ gửi âm thanh cho endpoint do bạn cấu hình.
+
+Thư viện trong `offscreen/vendor` gồm Transformers.js 4.3.2 và ONNX Runtime Web 1.31.0-dev.20260914-8d85527a0. Hai import `onnxruntime-web/webgpu` và `onnxruntime-common` trong bản web của Transformers.js cùng trỏ tới `./ort.webgpu.min.mjs`. Giữ các tệp JS, MJS, WASM và giấy phép cùng nhau khi đóng gói tiện ích.
+
+### Bảng tính năng
+
 | Nhóm Tính Năng | Chi Tiết Trải Nghiệm | Mazii / Yomitan | Migaku / LR | **ZYNO Nihon** |
 | :--- | :--- | :---: | :---: | :---: |
 | **Chi Phí Bản Quyền** | Phí sử dụng hàng tháng hoặc trọn đời | 700k - 1tr | 150k - 250k/tháng | **100% MIỄN PHÍ VĨNH VIỄN** |

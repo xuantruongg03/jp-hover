@@ -53,7 +53,11 @@ const JP_DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.D
     autoPauseVideoOnHover: false,
 
     // === Live Audio Recognition (Local Whisper + TabCapture) ===
-    whisperPreset: 'openai',
+    whisperPreset: 'browser',
+    whisperBrowserModel: 'tiny',
+    whisperBrowserDevice: 'auto',
+    whisperBrowserTranslation: 'local',
+    whisperUseTimeline: true,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
     whisperDirection: 'ja-vi',

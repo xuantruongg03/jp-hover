@@ -2932,8 +2932,9 @@
 
   window.__JP_OPEN_FEEDBACK_MODAL = openFeedbackModal;
 
-  // 11. Phím tắt toàn cục: Alt+J, Alt+R/Alt+F, Alt+S, E (Anki), S (Audio)
+  // Quick Search handles its own shortcuts before this document listener.
   function handleKeyDown(e) {
+    if (window.quickSearchPalette?.isOpen) return;
     // 1. Alt + J: Bật/Tắt Extension (Luôn luôn lắng nghe để người dùng bật lại khi cần)
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'j' || e.key === 'J' || e.code === 'KeyJ')) {
       e.preventDefault();
@@ -2956,37 +2957,13 @@
       return;
     }
 
-    // 1b. Alt + S / Ctrl + Shift + F: Mở thanh tra cứu nhanh (hỗ trợ mở ngay cả khi tắt hover nếu được cho phép)
-    const isAltS = e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS');
-    const isCtrlShiftF = e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF');
-    if (isAltS || isCtrlShiftF) {
-      const allowIndependent = settings.allowQuickSearchWhenDisabled !== false;
-      if (!settings.enabled && !allowIndependent) return;
-      const palette = window.quickSearchPalette || (typeof quickSearchPalette !== 'undefined' ? quickSearchPalette : null);
-      if (palette) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-        palette.toggle(allowIndependent);
-        return;
-      }
-    }
-
-    // 1c. Luôn cho phép Esc đóng Quick Search, Modal Báo lỗi hoặc Modal nét viết Kanji ngay cả khi đang TẮT hover
+    // Cho phép Esc đóng các hộp thoại ngay cả khi đang tắt hover.
     if (e.key === 'Escape') {
       if (feedbackModalOverlay && feedbackModalOverlay.classList.contains('active')) {
         e.preventDefault();
         e.stopPropagation();
         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
         closeFeedbackModal();
-        return;
-      }
-      const qs = window.quickSearchPalette || (typeof quickSearchPalette !== 'undefined' ? quickSearchPalette : null);
-      if (qs && qs.isOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-        qs.close();
         return;
       }
       if (strokeModalOverlay && strokeModalOverlay.classList.contains('active')) {
@@ -3019,16 +2996,8 @@
     const isCardVisible = cardElem && cardElem.classList.contains('visible');
     const canTriggerWordShortcut = isCardVisible && currentWord && (isMouseOverTooltip || (!targetIsInput && !isFocusInInput));
 
-    // Esc để đóng Quick Search, Sentence Card, Stroke Modal hoặc đóng Tooltip
+    // Esc để đóng Sentence Card, Stroke Modal hoặc Tooltip
     if (e.key === 'Escape') {
-      const qs = window.quickSearchPalette || (typeof quickSearchPalette !== 'undefined' ? quickSearchPalette : null);
-      if (qs && qs.isOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-        qs.close();
-        return;
-      }
       if (sentenceCard && sentenceCard.classList.contains('visible')) {
         e.preventDefault();
         e.stopPropagation();
@@ -3240,7 +3209,7 @@
         }
         sendResponse({ enabled: nextEnabled });
       } else if (msg.action === 'GET_STATUS') {
-        sendResponse({ enabled: settings.enabled });
+        sendResponse({ enabled: settings.enabled, quickSearchOpen: Boolean(window.quickSearchPalette?.isOpen) });
       } else if (msg.action === 'TOGGLE_QUICK_SEARCH') {
         const allowIndependent = Boolean(msg.forceAllow || msg.allowWhenDisabled || settings.allowQuickSearchWhenDisabled !== false);
         if (!settings.enabled && !allowIndependent) {

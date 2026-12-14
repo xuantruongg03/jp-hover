@@ -1602,6 +1602,20 @@ kbd {
 }
 
 /* Local Whisper Live Caption Controls */
+.whisper-section [hidden] { display: none !important; }
+#whisper-browser-options select { width: 100%; appearance: auto; padding-right: 4px; }
+#whisper-browser-options .anki-field { min-width: 0; }
+.whisper-note {
+  color: #b1bfd3;
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 7px 0;
+}
+#whisper-language-pack {
+  margin-top: 6px;
+}
+#btn-whisper-pack { margin: 5px 4px 0 0; }
+#whisper-status-badge { text-align: right; overflow-wrap: anywhere; }
 .whisper-hero-card,
 .whisper-config-box {
   background: #161f30;

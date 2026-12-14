@@ -322,6 +322,7 @@ class SubtitleController {
    */
   initKeyListeners() {
     window.addEventListener('keydown', (e) => {
+      if (window.quickSearchPalette?.isOpen) return;
       if (!this.enabled || !this.enableSubtitleHover) return;
       if (!e.target) return;
 

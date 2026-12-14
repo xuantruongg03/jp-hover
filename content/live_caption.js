@@ -40,7 +40,11 @@
       this.currentSegment = null;
       this.history = [];
       this.maxHistory = 40;
-      this.customPosition = null; // { left, top } when dragged
+      this.positions = new WeakMap(); // Fractions of the space available inside each player.
+      this.anchorFrame = null;
+      this.anchorTimer = null;
+      this.timeline = new CaptionTimeline(this);
+      this.drag = null;
 
       this.loadSettings();
       this.initListeners();
@@ -113,14 +117,33 @@
     }
 
     findActiveVideo() {
-      if (typeof window !== 'undefined' && window.subtitleController && typeof window.subtitleController.findActiveVideo === 'function') {
-        return window.subtitleController.findActiveVideo();
-      }
       if (typeof document === 'undefined') return null;
-      const videos = Array.from(document.querySelectorAll('video'));
-      if (!videos.length) return null;
-      const playing = videos.find(v => !v.paused && v.currentTime > 0);
-      return playing || videos.sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight))[0];
+      const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fullscreen?.tagName === 'VIDEO') return fullscreen;
+      let best = null;
+      let bestScore = 0;
+      for (const video of (fullscreen || document).querySelectorAll('video')) {
+        const rect = this.visibleBounds(video);
+        if (rect.width < 240 || rect.height < 135) continue;
+        const style = getComputedStyle(video);
+        if (style.visibility === 'hidden' || style.opacity === '0') continue;
+        // Ignore off-screen players and prefer the main playing video to previews.
+        const score = rect.width * rect.height * (video.paused || video.ended ? 1 : 2);
+        if (score > bestScore) {
+          best = video;
+          bestScore = score;
+        }
+      }
+      return best;
+    }
+
+    visibleBounds(video) {
+      const rect = video?.getBoundingClientRect();
+      const left = Math.max(0, rect?.left ?? 0);
+      const top = Math.max(0, rect?.top ?? 0);
+      const right = Math.min(window.innerWidth, rect?.right ?? window.innerWidth);
+      const bottom = Math.min(window.innerHeight, rect?.bottom ?? window.innerHeight);
+      return { left, top, width: right - left, height: bottom - top };
     }
 
     getMountParent() {
@@ -177,7 +200,7 @@
         </div>
 
         <div class="jp-lc-card" id="jp-lc-card">
-          <div class="jp-lc-topbar" id="jp-lc-drag-handle" title="Kéo để di chuyển vị trí phụ đề">
+          <div class="jp-lc-topbar" id="jp-lc-drag-handle" title="Kéo để di chuyển. Nhấp đúp để đặt lại ở giữa phía dưới video.">
             <div class="jp-lc-status-group">
               <span class="jp-lc-dot" id="jp-lc-dot"></span>
               <span class="jp-lc-status-text" id="jp-lc-status-text">Whisper Local</span>
@@ -195,6 +218,7 @@
             </div>
 
             <div class="jp-lc-controls">
+              <button type="button" class="jp-lc-ctrl-btn" id="jp-lc-scan-btn" hidden>Quét nền</button>
               <button type="button" class="jp-lc-ctrl-btn" id="jp-lc-furi-btn" title="Bật/Tắt Furigana trên phụ đề">ふり</button>
               <button type="button" class="jp-lc-ctrl-btn" id="jp-lc-trans-btn" title="Hiện/Ẩn bản dịch">Dịch</button>
               <button type="button" class="jp-lc-ctrl-btn" id="jp-lc-autopause-btn" title="Tự dừng video khi rê chuột học từ">⏸ Hover</button>
@@ -209,7 +233,7 @@
           <div class="jp-lc-body" id="jp-lc-body">
             <div class="jp-lc-primary-row">
               <div class="jp-lc-primary-text" id="jp-lc-primary">
-                <span class="jp-lc-placeholder">🎧 Đang lắng nghe âm thanh video qua Whisper cục bộ... Rê chuột vào từ tiếng Nhật để học từ vựng.</span>
+                <span class="jp-lc-placeholder">🎧 Phát video khi Whisper sẵn sàng. Rê chuột vào từ tiếng Nhật để học từ vựng.</span>
               </div>
               <div class="jp-lc-row-actions" id="jp-lc-row-actions" hidden>
                 <button type="button" class="jp-lc-act-btn" id="jp-lc-speak-btn" title="Nghe phát âm câu tiếng Nhật">🔊</button>
@@ -240,17 +264,18 @@
 
       this.bindShadowEvents();
       this.syncControlsUI();
-      this.applyAnchorPosition();
+      this.sizeObserver?.disconnect();
+      this.sizeObserver = new ResizeObserver(() => this.scheduleAnchor());
+      this.sizeObserver.observe(wrapper);
       return true;
     }
 
     bindShadowEvents() {
       const s = this.shadow;
-      const card = s.getElementById('jp-lc-card');
 
       // Auto-pause video while mouse is over subtitle box
-      card.addEventListener('mouseenter', () => {
-        if (!this.autoPauseOnHover || !this.isActive) return;
+      s.getElementById('jp-lc-body').addEventListener('mouseenter', () => {
+        if (!this.autoPauseOnHover || !this.isActive || this.timeline.scanner) return;
         const video = this.findActiveVideo();
         if (video && !video.paused) {
           this.hoveredVideo = video;
@@ -259,7 +284,7 @@
         }
       });
 
-      card.addEventListener('mouseleave', () => {
+      s.getElementById('jp-lc-body').addEventListener('mouseleave', () => {
         if (this.wasPausedByHover && this.hoveredVideo && this.hoveredVideo.paused) {
           this.wasPausedByHover = false;
           this.hoveredVideo.play().catch(() => {});
@@ -277,6 +302,10 @@
       });
 
       // Feature toggles
+      s.getElementById('jp-lc-scan-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        if (e.isTrusted) this.timeline.toggleScan();
+      });
       s.getElementById('jp-lc-furi-btn').addEventListener('click', (e) => {
         e.stopPropagation();
         this.persistConfigPatch({ whisperShowFurigana: !this.config.whisperShowFurigana });
@@ -384,73 +413,62 @@
 
       // Draggable header
       const handle = s.getElementById('jp-lc-drag-handle');
-      let dragging = false;
-      let startX = 0;
-      let startY = 0;
-      let origLeft = 0;
-      let origTop = 0;
-
-      handle.addEventListener('mousedown', (e) => {
-        if (e.target.closest('button')) return;
-        e.preventDefault();
-        dragging = true;
+      handle.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || e.target.closest('button')) return;
         const rect = this.wrapper.getBoundingClientRect();
-        startX = e.clientX;
-        startY = e.clientY;
-        origLeft = rect.left;
-        origTop = rect.top;
-        this.wrapper.style.transform = 'none';
-        this.wrapper.style.bottom = 'auto';
-        this.wrapper.style.left = `${origLeft}px`;
-        this.wrapper.style.top = `${origTop}px`;
+        this.drag = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+        handle.setPointerCapture(e.pointerId);
       });
-
-      window.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
-        const maxLeft = Math.max(8, window.innerWidth - this.wrapper.offsetWidth - 8);
-        const maxTop = Math.max(8, window.innerHeight - this.wrapper.offsetHeight - 8);
-        const left = Math.max(8, Math.min(maxLeft, origLeft + dx));
-        const top = Math.max(8, Math.min(maxTop, origTop + dy));
-        this.customPosition = { left, top };
-        this.wrapper.style.left = `${left}px`;
-        this.wrapper.style.top = `${top}px`;
+      handle.addEventListener('pointermove', e => {
+        if (e.pointerId !== this.drag?.id) return;
+        this.applyAnchorPosition({ left: e.clientX - this.drag.dx, top: e.clientY - this.drag.dy });
       });
-
-      window.addEventListener('mouseup', () => {
-        dragging = false;
+      handle.addEventListener('lostpointercapture', () => { this.drag = null; });
+      handle.addEventListener('dblclick', e => {
+        if (e.target.closest('button')) return;
+        this.positions.delete(this.findActiveVideo() || document);
+        this.applyAnchorPosition();
       });
     }
 
-    applyAnchorPosition() {
-      if (!this.wrapper) return;
-      if (this.customPosition) {
-        this.wrapper.style.transform = 'none';
-        this.wrapper.style.bottom = 'auto';
-        this.wrapper.style.left = `${this.customPosition.left}px`;
-        this.wrapper.style.top = `${this.customPosition.top}px`;
-        return;
-      }
+    scheduleAnchor() {
+      if (!this.wrapper || this.wrapper.hidden || document.hidden || this.anchorFrame !== null) return;
+      this.anchorFrame = requestAnimationFrame(() => {
+        this.anchorFrame = null;
+        this.applyAnchorPosition();
+      });
+    }
 
+    applyAnchorPosition(dragged = null) {
+      if (!this.wrapper || this.wrapper.hidden || document.hidden) return;
+      this.repositionInsideMount();
       const video = this.findActiveVideo();
-      if (video && video.getBoundingClientRect) {
-        const rect = video.getBoundingClientRect();
-        if (rect.width > 260 && rect.height > 150 && rect.bottom > 80 && rect.top < window.innerHeight) {
-          const centerX = Math.max(180, Math.min(window.innerWidth - 180, rect.left + rect.width / 2));
-          const bottomOffset = Math.max(20, window.innerHeight - rect.bottom + 54);
-          this.wrapper.style.left = `${centerX}px`;
-          this.wrapper.style.bottom = `${Math.min(window.innerHeight - 160, bottomOffset)}px`;
-          this.wrapper.style.top = 'auto';
-          this.wrapper.style.transform = 'translateX(-50%)';
-          return;
-        }
+      const key = video || document;
+      const bounds = this.visibleBounds(video);
+      const style = this.wrapper.style;
+      const inset = 8;
+      const width = Math.min(840, Math.max(0, bounds.width - 2 * inset));
+      const height = Math.max(0, bounds.height - 2 * inset);
+      style.width = width + 'px';
+      style.maxHeight = height + 'px';
+      const freeX = Math.max(0, bounds.width - width - 2 * inset);
+      const freeY = Math.max(0, height - this.wrapper.offsetHeight);
+      const left = bounds.left + inset;
+      const top = bounds.top + inset;
+      if (dragged) {
+        const fraction = (distance, range, fallback) =>
+          range > 0 ? Math.min(1, Math.max(0, distance / range)) : fallback;
+        this.positions.set(key, {
+          x: fraction(dragged.left - left, freeX, 0.5),
+          y: fraction(dragged.top - top, freeY, 1)
+        });
       }
-
-      this.wrapper.style.left = '50%';
-      this.wrapper.style.bottom = '48px';
-      this.wrapper.style.top = 'auto';
-      this.wrapper.style.transform = 'translateX(-50%)';
+      const saved = this.positions.get(key);
+      const x = freeX * (saved?.x ?? 0.5);
+      const y = saved ? freeY * saved.y : Math.max(0, freeY - (video ? 46 : 40));
+      const host = this.host.getBoundingClientRect();
+      style.left = Math.round(left + x - host.left) + 'px';
+      style.top = Math.round(top + y - host.top) + 'px';
     }
 
     syncControlsUI() {
@@ -466,6 +484,17 @@
       this.shadow.getElementById('jp-lc-history-btn').classList.toggle('active', this.showHistory);
 
       const pauseBtn = this.shadow.getElementById('jp-lc-pause-btn');
+      const scanBtn = this.shadow.getElementById('jp-lc-scan-btn');
+      const scanning = Boolean(this.timeline.scanner);
+      scanBtn.hidden = this.config.whisperPreset !== 'browser' || this.isPaused;
+      scanBtn.classList.toggle('active', scanning || !!this.timeline.prepared);
+      scanBtn.textContent = scanning ? 'Dừng quét' : this.timeline.prepared ? 'Xóa bản quét' : 'Quét nền';
+      scanBtn.title = scanning ? 'Dừng đọc âm thanh trong nền' : this.timeline.prepared
+        ? 'Bỏ bản chép lời đã tạo và trở lại chế độ tự động'
+        : 'Đọc âm thanh đã nạp sẵn trong lúc xem, tối đa 60 phút. Video vẫn phát bình thường.';
+      for (const button of this.shadow.querySelectorAll('.jp-lc-dir-btn, #jp-lc-trans-btn, #jp-lc-pause-btn')) {
+        button.disabled = scanning;
+      }
       pauseBtn.textContent = this.isPaused ? '▶' : '⏸';
       pauseBtn.classList.toggle('active', this.isPaused);
 
@@ -478,7 +507,10 @@
           this.statusLabel.textContent = 'Đang tạm dừng';
         } else {
           this.statusDot.className = 'jp-lc-dot live';
-          this.statusLabel.textContent = 'Đang nghe Whisper Local';
+          this.statusLabel.textContent = this.translationStatus || (scanning
+            ? (this.modelStatus?.startsWith('Đang') ? this.modelStatus : 'Quét nền · ' + this.timeline.rows.length + ' câu')
+            : this.timeline.active ? (this.timeline.prepared ? 'Bản quét · ' + this.timeline.rows.length + ' câu'
+              : 'Đọc trước · 15 giây') : this.modelStatus || 'Đang nghe Whisper');
         }
       }
     }
@@ -551,19 +583,31 @@
       }).join('');
     }
 
+    clearSegment() {
+      this.currentSegment = null;
+      this.primaryBox.textContent = 'Đang chờ lời thoại…';
+      this.secondaryBox.hidden = true;
+      this.metaLine.hidden = true;
+      this.errorBanner.hidden = true;
+      this.shadow.getElementById('jp-lc-row-actions').hidden = true;
+    }
+
+    rememberSegment(segment) {
+      const duplicate = this.history[0]?.sourceText === segment.sourceText &&
+        Date.now() - this.history[0].capturedAt < 2500;
+      if (duplicate) return;
+      this.history.unshift(segment);
+      if (this.history.length > this.maxHistory) this.history.pop();
+      if (this.showHistory) this.renderHistoryList();
+    }
+
     renderSegment(segment, pushToHistory = true) {
       if (!segment || !this.ensureDOM()) return;
       this.currentSegment = segment;
       if (this.errorBanner) this.errorBanner.hidden = true;
+      if (segment.warning) this.showError(segment.warning);
 
-      if (pushToHistory) {
-        const duplicateTop = this.history[0] && this.history[0].sourceText === segment.sourceText && (Date.now() - this.history[0].capturedAt < 2500);
-        if (!duplicateTop) {
-          this.history.unshift(segment);
-          if (this.history.length > this.maxHistory) this.history.pop();
-          if (this.showHistory) this.renderHistoryList();
-        }
-      }
+      if (pushToHistory) this.rememberSegment(segment);
 
       const rowActions = this.shadow.getElementById('jp-lc-row-actions');
       if (rowActions) rowActions.hidden = false;
@@ -574,24 +618,24 @@
       if (isViToJa) {
         // Vietnamese spoken -> show Vietnamese prompt above/secondary, Japanese learning sentence interactive!
         if (segment.japaneseText && showTrans) {
-          this.primaryBox.innerHTML = `<span class="jp-lc-lang-tag jp">🇯🇵</span>${this.buildInteractiveJapaneseHtml(segment.japaneseText)}`;
-          this.secondaryBox.innerHTML = `<span class="jp-lc-lang-tag vi">🇻🇳</span>${this.escapeHtml(segment.sourceText)}`;
+          this.primaryBox.innerHTML = this.buildInteractiveJapaneseHtml(segment.japaneseText);
+          this.secondaryBox.textContent = segment.sourceText;
           this.secondaryBox.hidden = false;
         } else {
-          this.primaryBox.innerHTML = `<span class="jp-lc-lang-tag vi">🇻🇳</span><span class="jp-lc-plain">${this.escapeHtml(segment.sourceText)}</span>`;
+          this.primaryBox.textContent = segment.sourceText;
           this.secondaryBox.hidden = true;
         }
       } else {
         // Japanese (or other) spoken -> Japanese interactive line on top, Vietnamese below
         const jpStr = segment.japaneseText || (this.hasJapanese(segment.sourceText) ? segment.sourceText : '');
         if (jpStr) {
-          this.primaryBox.innerHTML = `<span class="jp-lc-lang-tag jp">🇯🇵</span>${this.buildInteractiveJapaneseHtml(jpStr)}`;
+          this.primaryBox.innerHTML = this.buildInteractiveJapaneseHtml(jpStr);
         } else {
           this.primaryBox.innerHTML = `<span class="jp-lc-plain">${this.escapeHtml(segment.sourceText)}</span>`;
         }
 
         if (showTrans && segment.translatedText) {
-          this.secondaryBox.innerHTML = `<span class="jp-lc-lang-tag vi">🇻🇳</span>${this.escapeHtml(segment.translatedText)}`;
+          this.secondaryBox.textContent = segment.translatedText;
           this.secondaryBox.hidden = false;
         } else {
           this.secondaryBox.hidden = true;
@@ -691,26 +735,44 @@
       this.wrapper.removeAttribute('hidden');
       this.errorBanner.textContent = `⚠️ ${message}`;
       this.errorBanner.hidden = false;
+      this.scheduleAnchor();
     }
 
     setActiveState(state) {
       if (!state) return;
       if (state.active) {
         if (!this.ensureDOM()) return;
+        if (state.startedAt && this.session !== state.startedAt) {
+          this.clearSegment();
+          this.session = state.startedAt;
+        }
+        this.modelStatus = state.modelStatus || '';
+        this.translationStatus = state.translationStatus || '';
+        if (!this.isActive && this.errorBanner) this.errorBanner.hidden = true;
         this.isActive = true;
         this.isPaused = Boolean(state.paused);
         if (state.config) {
           this.config = { ...this.config, ...state.config };
         }
         this.wrapper.removeAttribute('hidden');
-        this.applyAnchorPosition();
         this.syncControlsUI();
+        this.scheduleAnchor();
+        // Some players move without a resize or scroll during SPA navigation.
+        this.timeline.sync(this.findActiveVideo());
+        this.anchorTimer ??= setInterval(() => {
+          this.scheduleAnchor();
+          if (!document.hidden) this.timeline.sync(this.findActiveVideo());
+        }, 750);
       } else {
         this.setInactive();
       }
     }
 
     setInactive() {
+      this.timeline.stop();
+      clearInterval(this.anchorTimer);
+      this.anchorTimer = null;
+      this.drag = null;
       this.isActive = false;
       this.isPaused = false;
       if (this.wasPausedByHover && this.hoveredVideo && this.hoveredVideo.paused) {
@@ -726,18 +788,38 @@
 
     initListeners() {
       if (typeof document !== 'undefined') {
-        document.addEventListener('fullscreenchange', () => this.repositionInsideMount());
-        document.addEventListener('webkitfullscreenchange', () => this.repositionInsideMount());
+        const update = () => this.scheduleAnchor();
+        for (const event of ['fullscreenchange', 'webkitfullscreenchange', 'visibilitychange', 'play', 'loadedmetadata', 'scroll']) {
+          document.addEventListener(event, update, { capture: true, passive: true });
+        }
+        window.addEventListener('resize', update);
+        window.addEventListener('focus', update);
+        window.addEventListener('pagehide', () => this.setInactive());
+        window.addEventListener('blur', () => { this.drag = null; });
       }
 
       if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+        let revision = 0;
         chrome.runtime.onMessage.addListener((msg) => {
           if (!msg) return;
           if (msg.action === 'LIVE_CAPTION_STATE') {
+            revision++;
             this.setActiveState(msg.state);
           } else if (msg.action === 'LIVE_CAPTION_SUBTITLE') {
+            const line = msg.segment;
+            if (this.timeline.active || this.isPaused) return;
+            if (line.session && (!this.isActive || this.session !== line.session)) return;
+            if (line.pending) {
+              this.renderSegment(line, false);
+              return;
+            }
+            if (line.update && !this.isActive) return;
+            if (line.update && this.currentSegment?.session === line.session && this.currentSegment.id > line.id) {
+              this.rememberSegment(line);
+              return;
+            }
             if (!this.isActive) this.setActiveState({ active: true, paused: false });
-            this.renderSegment(msg.segment, true);
+            this.renderSegment(line, true);
           } else if (msg.action === 'LIVE_CAPTION_AUDIO_LEVEL') {
             this.updateAudioLevel(msg.level, msg.isSpeaking);
           } else if (msg.action === 'LIVE_CAPTION_ERROR') {
@@ -745,13 +827,18 @@
           }
         });
 
-        // Sync if page reloads while background capture is active
-        chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_GET_STATE' }, (res) => {
-          if (chrome.runtime.lastError) return;
-          if (res && res.state && res.state.active) {
-            this.setActiveState(res.state);
-          }
-        });
+        // A frozen tab may have missed the stop broadcast when capture moved.
+        const syncTab = () => {
+          if (document.hidden || !chrome.runtime?.id) return;
+          const request = ++revision;
+          chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_GET_STATE' }, res => {
+            if (chrome.runtime.lastError || request !== revision) return;
+            if (res?.state) this.setActiveState(res.state);
+          });
+        };
+        document.addEventListener('visibilitychange', syncTab);
+        window.addEventListener('pageshow', event => { if (event.persisted) syncTab(); });
+        syncTab();
       }
     }
 
@@ -760,7 +847,7 @@
         * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif; }
         .jp-lc-wrapper[hidden], [hidden] { display: none !important; }
         .jp-lc-wrapper {
-          position: fixed;
+          position: absolute;
           z-index: 2147483645;
           width: min(840px, calc(100vw - 24px));
           pointer-events: auto;
@@ -775,7 +862,8 @@
           border: 1px solid rgba(56, 189, 248, 0.35);
           border-radius: 14px;
           box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65);
-          overflow: hidden;
+          overflow: auto;
+          overscroll-behavior: contain;
           color: #f8fafc;
         }
         .jp-lc-topbar {
@@ -787,6 +875,7 @@
           background: rgba(15, 23, 42, 0.85);
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
           cursor: grab;
+          touch-action: none;
           user-select: none;
           flex-wrap: wrap;
         }
@@ -882,6 +971,8 @@
         }
         .jp-lc-primary-text {
           flex: 1;
+          min-width: 0;
+          overflow-wrap: anywhere;
           font-size: 18.5px;
           font-weight: 600;
           line-height: 1.65;
@@ -893,13 +984,6 @@
           font-size: 13px;
           font-weight: 400;
           color: #94a3b8;
-        }
-        .jp-lc-lang-tag {
-          display: inline-block;
-          font-size: 12px;
-          margin-right: 6px;
-          vertical-align: middle;
-          user-select: none;
         }
         .jp-lc-word {
           display: inline-block;
@@ -930,6 +1014,7 @@
           flex-shrink: 0;
         }
         .jp-lc-secondary-text {
+          overflow-wrap: anywhere;
           font-size: 14.5px;
           line-height: 1.45;
           color: #fde68a;

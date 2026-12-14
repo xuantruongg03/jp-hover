@@ -21,6 +21,7 @@ class QuickSearchPalette {
     this.resultsContainer = null;
     this.debounceTimer = null;
     this.lastActiveElement = null;
+    this.escapeLock = null;
     this._lastToggleTime = 0;
     this._enabled = true;
     this._allowWhenDisabled = true;
@@ -263,15 +264,6 @@ class QuickSearchPalette {
       });
     }
 
-    // Bắt phím Escape bên trong Shadow DOM
-    shadow.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        this.close();
-      }
-    });
-
     // Gõ tìm kiếm thời gian thực với Debounce
     this.input.addEventListener('input', () => {
       clearTimeout(this.debounceTimer);
@@ -280,20 +272,14 @@ class QuickSearchPalette {
       }, 150);
     });
 
-    // Phím trong ô tìm kiếm: Escape để đóng, Enter để phát âm từ đầu tiên
-    this.input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        this.close();
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        const firstCard = this.resultsContainer.querySelector('.jp-qs-card');
-        if (firstCard) {
-          const speakBtn = firstCard.querySelector('.btn-speak');
-          if (speakBtn) speakBtn.click();
+    // Clicking non-interactive parts of the palette must not return focus to the player.
+    shadow.addEventListener('focusout', e => {
+      if (e.relatedTarget && shadow.contains(e.relatedTarget)) return;
+      queueMicrotask(() => {
+        if (this.isOpen && this.container.isConnected && !this.shadow.activeElement) {
+          this.input.focus({ preventScroll: true });
         }
-      }
+      });
     });
 
     return true;
@@ -303,7 +289,10 @@ class QuickSearchPalette {
    * Chuyển đổi hướng tra cứu (Tự động / Việt-Nhật / Nhật-Việt)
    */
   setMode(mode) {
-    if (this.currentMode === mode) return;
+    if (this.currentMode === mode) {
+      this.input?.focus({ preventScroll: true });
+      return;
+    }
     this.currentMode = mode;
     if (this.modeBtns) {
       this.modeBtns.forEach(btn => {
@@ -359,29 +348,91 @@ class QuickSearchPalette {
     `;
   }
 
-  /**
-   * Bắt phím tắt mở Palette (Alt + S hoặc Ctrl + Shift + F) & phím Escape
-   */
+  // Installed at document_start, before players register window capture listeners.
+  // Stop propagation, not native editing (Space, clipboard, IME, cursor movement).
   initKeyListeners() {
-    window.addEventListener('keydown', (e) => {
-      const isAltS = e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS');
-      const isCtrlShiftF = e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF');
-
-      if (isAltS || isCtrlShiftF) {
-        // Chỉ chặn nếu cả Extension đang TẮT và không cho phép mở Quick Search độc lập
-        if (!this.canOpen()) {
-          return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-        this.toggle();
-      } else if (e.key === 'Escape') {
-        if (this.isOpen) {
+    const held = new Set();
+    const onKey = e => {
+      const key = e.code || e.key;
+      const down = e.type === 'keydown';
+      const released = e.type === 'keyup';
+      if (this.isOpen && !this.container?.isConnected) this.close();
+      if (released) {
+        if (held.delete(key) || this.isOpen) e.stopImmediatePropagation();
+        if (key === 'Escape' && this.escapeLock?.closeOnKeyUp) {
           e.preventDefault();
-          e.stopPropagation();
           this.close();
         }
+        return;
+      }
+      if (!down) {
+        if (this.isOpen || held.has(key)) e.stopImmediatePropagation();
+        return;
+      }
+      if (!this.isOpen && !e.repeat) held.delete(key);
+      if (!this.isOpen && held.has(key)) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
+      const isAltS = e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS');
+      const isCtrlShiftF = e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF');
+      const toggle = isAltS || isCtrlShiftF;
+      if (!this.isOpen && !(toggle && this.canOpen())) return;
+      held.add(key);
+      e.stopImmediatePropagation();
+      if (e.isComposing || e.keyCode === 229) return;
+      if (toggle) {
+        e.preventDefault();
+        if (!e.repeat) this.toggle();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        // Chrome checks Keyboard Lock again on native Escape keyup. Unlocking
+        // on keydown lets the same keystroke take the video out of fullscreen.
+        if (this.escapeLock) this.escapeLock.closeOnKeyUp = true;
+        else this.close();
+      } else if (e.key === 'Enter' && this.shadow.activeElement === this.input) {
+        e.preventDefault();
+        if (!e.repeat) this.resultsContainer.querySelector('.jp-qs-card .btn-speak')?.click();
+      } else if (e.key === 'Tab') {
+        const controls = [...this.shadow.querySelectorAll('input, button, a[href], [tabindex]')]
+          .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+        const index = controls.indexOf(this.shadow.activeElement);
+        e.preventDefault();
+        const next = (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length;
+        (controls[next] || this.input).focus();
+      } else if (!this.shadow.activeElement) {
+        // Never let a keyboard event targeted at the underlying video activate it.
+        e.preventDefault();
+        this.input.focus({ preventScroll: true });
+      }
+    };
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      window.addEventListener(type, onKey, true);
+    }
+    window.addEventListener('blur', () => {
+      held.clear();
+      // Switching windows while holding Escape can lose the matching keyup.
+      if (this.escapeLock?.closeOnKeyUp) this.close();
+    });
+    document.addEventListener('fullscreenchange', () => {
+      if (!this.isOpen) return;
+      // Chrome can consume Escape itself when Keyboard Lock is unavailable.
+      // Never leave the palette open on top of the normal page in that case.
+      if (!document.fullscreenElement) {
+        this.close();
+        return;
+      }
+      this.mountPalette();
+      this.input.focus({ preventScroll: true });
+      this.lockFullscreenEscape();
+    });
+    window.addEventListener('pagehide', () => {
+      if (this.isOpen) this.close();
+    });
+    window.addEventListener('focusin', e => {
+      if (this.isOpen && this.container?.isConnected && !e.composedPath().includes(this.container)) {
+        this.input.focus({ preventScroll: true });
       }
     }, true);
   }
@@ -410,75 +461,71 @@ class QuickSearchPalette {
     this.open(forceAllow);
   }
 
-  /**
-   * Đặt focus chắc chắn vào ô input tìm kiếm (thử nhiều frame để đảm bảo)
-   */
   focusSearchInput() {
     if (!this.input) return;
-    const doFocus = () => {
-      if (this.isOpen && this.input) {
-        try {
-          this.input.focus();
-          this.input.select();
-        } catch (_) {}
-      }
-    };
+    this.input.focus({ preventScroll: true });
+    // Select once. Delayed select() calls used to overwrite the first few keystrokes.
+    this.input.select();
+  }
 
-    doFocus();
-    requestAnimationFrame(doFocus);
-    setTimeout(doFocus, 40);
-    setTimeout(doFocus, 120);
+  mountPalette() {
+    const player = document.fullscreenElement;
+    const parent = player && player.tagName !== 'VIDEO' ? player : document.body || document.documentElement;
+    if (parent && this.container.parentNode !== parent) parent.appendChild(this.container);
+  }
+
+  // In fullscreen Chrome handles Esc before DOM keydown unless the page
+  // requests that key explicitly. Only hold it for the lifetime of the palette.
+  async lockFullscreenEscape() {
+    if (!this.isOpen || !document.fullscreenElement || this.escapeLock) return;
+    const keyboard = navigator.keyboard;
+    if (!keyboard?.lock || !keyboard.unlock) return;
+    const request = { keyboard };
+    this.escapeLock = request;
+    try {
+      await keyboard.lock(['Escape']);
+      // The popup may have closed while the request was pending.
+      if (!this.escapeLock) keyboard.unlock();
+    } catch (_) {
+      if (this.escapeLock === request) this.escapeLock = null;
+    }
+  }
+
+  releaseFullscreenEscape() {
+    const request = this.escapeLock;
+    this.escapeLock = null;
+    if (request) request.keyboard.unlock();
   }
 
   open(forceAllow = false) {
     if (!forceAllow && !this.canOpen()) return;
     if (!this.ensureDOM()) return;
 
-    // 1. Lưu lại phần tử input/textarea/contentEditable đang focus trước khi mở
+    // Restore keyboard control to the player or editor when the palette closes.
     const active = document.activeElement;
-    if (active && active !== document.body && active !== document.documentElement) {
-      const isInput = active.tagName === 'INPUT' || 
-                      active.tagName === 'TEXTAREA' || 
-                      active.isContentEditable || 
-                      active.getAttribute('contenteditable') === 'true' ||
-                      active.getAttribute('role') === 'textbox';
-      if (isInput) {
-        this.lastActiveElement = active;
-      } else {
-        this.lastActiveElement = null;
-      }
-    } else {
-      this.lastActiveElement = null;
-    }
+    this.lastActiveElement = active && active !== document.body && active !== document.documentElement ? active : null;
 
-    // 2. Hiển thị modal qua cả style inline lẫn thuộc tính hidden
+    this.mountPalette();
     this.container.removeAttribute('hidden');
     this.container.style.setProperty('display', 'block', 'important');
     this.container.style.setProperty('pointer-events', 'auto', 'important');
     this.isOpen = true;
 
-    // 3. Tự động focus vào ô tìm kiếm
+    this.lockFullscreenEscape();
     this.focusSearchInput();
   }
 
   close() {
+    this.isOpen = false;
+    this.releaseFullscreenEscape();
     if (this.container) {
       this.container.setAttribute('hidden', '');
       this.container.style.setProperty('display', 'none', 'important');
       this.container.style.setProperty('pointer-events', 'none', 'important');
     }
-    this.isOpen = false;
-
-    // Khôi phục focus về phần tử input cũ trước đó (nếu trước đó đang gõ vào input)
     const prevEl = this.lastActiveElement;
     this.lastActiveElement = null;
-    if (prevEl && typeof prevEl.focus === 'function' && document.contains(prevEl)) {
-      try {
-        setTimeout(() => {
-          prevEl.focus({ preventScroll: true });
-        }, 20);
-      } catch (_) {}
-    }
+    if (prevEl?.isConnected) prevEl.focus?.({ preventScroll: true });
   }
 
   /**

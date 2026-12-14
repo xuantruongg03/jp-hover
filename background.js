@@ -46,7 +46,11 @@ const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFA
     ankiModelName: 'Basic',
     enableSubtitleHover: true,
     autoPauseVideoOnHover: false,
-    whisperPreset: 'openai',
+    whisperPreset: 'browser',
+    whisperBrowserModel: 'tiny',
+    whisperBrowserDevice: 'auto',
+    whisperBrowserTranslation: 'local',
+    whisperUseTimeline: true,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
     whisperDirection: 'ja-vi',
@@ -68,7 +72,13 @@ const liveCaptionState = {
   tabTitle: '',
   startedAt: 0,
   lastError: '',
+  modelStatus: '',
+  translationStatus: '',
+  timeline: false,
+  scanning: false,
+  prepared: false,
   segmentSeq: 0,
+  lastDelivered: 0,
   config: null
 };
 
@@ -98,6 +108,11 @@ function getLiveCaptionSnapshot() {
     tabTitle: liveCaptionState.tabTitle,
     startedAt: liveCaptionState.startedAt,
     lastError: liveCaptionState.lastError,
+    modelStatus: liveCaptionState.modelStatus,
+    translationStatus: liveCaptionState.translationStatus,
+    timeline: liveCaptionState.timeline,
+    scanning: liveCaptionState.scanning,
+    prepared: liveCaptionState.prepared,
     config: liveCaptionState.config
   };
 }
@@ -124,7 +139,7 @@ async function ensureOffscreenDocument() {
   try {
     await chrome.offscreen.createDocument({
       url: 'offscreen/offscreen.html',
-      reasons: ['USER_MEDIA', 'AUDIO_PLAYBACK'],
+      reasons: ['USER_MEDIA', 'WORKERS'],
       justification: 'Thu âm âm thanh tab video để nhận diện phụ đề song ngữ Nhật-Việt qua Whisper cục bộ.'
     });
   } catch (err) {
@@ -169,7 +184,7 @@ function getTabCaptureStreamId(targetTabId) {
   });
 }
 
-async function stopLiveCaption() {
+async function stopLiveCaption(error = '') {
   const previousTabId = liveCaptionState.tabId;
   try {
     await chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_STOP_CAPTURE' }).catch(() => {});
@@ -177,12 +192,21 @@ async function stopLiveCaption() {
   await closeOffscreenDocumentIfOpen();
 
   liveCaptionState.active = false;
+  liveCaptionState.timeline = false;
+  liveCaptionState.scanning = liveCaptionState.prepared = false;
+  LIVE_TRANSLATION_CACHE.clear();
   liveCaptionState.paused = false;
   liveCaptionState.tabId = null;
   liveCaptionState.tabTitle = '';
   liveCaptionState.startedAt = 0;
+  liveCaptionState.modelStatus = '';
+  liveCaptionState.translationStatus = '';
+  liveCaptionState.lastError = error;
 
   broadcastLiveCaptionState(previousTabId);
+  if (error && previousTabId) {
+    chrome.tabs.sendMessage(previousTabId, { action: 'LIVE_CAPTION_ERROR', error }).catch(() => {});
+  }
   return { success: true, state: getLiveCaptionSnapshot() };
 }
 
@@ -204,7 +228,11 @@ async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
   const settingsRes = await new Promise(r => chrome.storage.local.get(['jpSettings'], r));
   const savedSettings = settingsRes?.jpSettings || DEFAULT_SETTINGS;
   const config = {
-    whisperPreset: savedSettings.whisperPreset || 'openai',
+    whisperPreset: savedSettings.whisperPreset || 'browser',
+    whisperBrowserModel: savedSettings.whisperBrowserModel || 'tiny',
+    whisperBrowserDevice: savedSettings.whisperBrowserDevice || 'auto',
+    whisperBrowserTranslation: savedSettings.whisperBrowserTranslation || 'local',
+    whisperUseTimeline: savedSettings.whisperUseTimeline !== false,
     whisperEndpoint: savedSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: savedSettings.whisperModel || 'Systran/faster-whisper-small',
     whisperDirection: savedSettings.whisperDirection || 'ja-vi',
@@ -242,7 +270,12 @@ async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
     liveCaptionState.tabTitle = tab.title || '';
     liveCaptionState.startedAt = Date.now();
     liveCaptionState.lastError = '';
+    liveCaptionState.modelStatus = config.whisperPreset === 'browser' ? 'Đang nạp Whisper…' : '';
     liveCaptionState.segmentSeq = 0;
+    liveCaptionState.timeline = false;
+    liveCaptionState.translationStatus = '';
+    LIVE_TRANSLATION_CACHE.clear();
+    liveCaptionState.lastDelivered = 0;
     liveCaptionState.config = config;
 
     broadcastLiveCaptionState();
@@ -420,9 +453,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 // Lắng nghe phím tắt toàn cục
 chrome.commands.onCommand.addListener((command) => {
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+  chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
     if (!tabs || !tabs[0] || !tabs[0].id) return;
     const tabId = tabs[0].id;
+
+    // Chrome commands can bypass DOM keyboard events, including remapped keys.
+    if (command !== 'quick-search') {
+      const state = await chrome.tabs.sendMessage(tabId, { action: 'GET_STATUS' }).catch(() => null);
+      if (state?.quickSearchOpen) return;
+    }
 
     if (command === 'toggle-hover') {
       chrome.storage.local.get(['jpSettings'], (res) => {
@@ -516,6 +555,34 @@ function resolveLiveCaptionLanguages(text, detectedLanguage, directionSetting) {
 async function translateLiveCaptionText(text, sourceLang, targetLang, config = {}) {
   const clean = String(text || '').trim();
   if (!clean) return { translatedText: '', provider: '' };
+
+  if (config.whisperPreset === 'browser' && config.whisperBrowserTranslation !== 'online') {
+    const cacheKey = `local:${sourceLang}->${targetLang}:${clean}`;
+    if (LIVE_TRANSLATION_CACHE.has(cacheKey)) return LIVE_TRANSLATION_CACHE.get(cacheKey);
+    const session = liveCaptionState.startedAt;
+    try {
+      const result = await chrome.runtime.sendMessage({
+        target: 'offscreen', action: 'OFFSCREEN_TRANSLATE',
+        text: clean, sourceLang, targetLang
+      });
+      if (result?.skipped) return result;
+      if (result?.empty) return { translatedText: '', provider: '' };
+      if (result?.lineError) return { warning: 'Không dịch được câu này. Đang tiếp tục với câu sau.' };
+      if (result?.translatedText) {
+        const out = { translatedText: result.translatedText, provider: result.provider };
+        if (liveCaptionState.startedAt === session) setLiveTranslationCache(cacheKey, out);
+        return out;
+      }
+      if (result?.error) {
+        console.warn('M2M100', result.error);
+        if (result.retryPending) return { warning: 'Tải gói dịch bị gián đoạn. Sẽ thử lại khi có lời thoại sau 15 giây và đã có mạng.' };
+        if (/memory|allocation|quota|storage/i.test(result.error)) {
+          return { warning: 'Thiếu bộ nhớ hoặc dung lượng cho gói dịch. Hãy giải phóng bộ nhớ hoặc chọn dịch trực tuyến.' };
+        }
+      }
+    } catch (_) {}
+    return { warning: 'Không nạp được gói dịch. Kiểm tra mạng và bật lại phụ đề hoặc chọn dịch trực tuyến.' };
+  }
 
   const useAi = Boolean(config.whisperUseAiTranslation);
   const cacheKey = `${sourceLang}->${targetLang}:${useAi ? 'ai' : 'google'}:${clean}`;
@@ -682,7 +749,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.action === 'LIVE_CAPTION_GET_STATE') {
-    sendResponse({ success: true, state: getLiveCaptionSnapshot() });
+    // A new document after a reload may never have received the old player's
+    // pagehide. Resume live capture until this page supplies its own cues.
+    if (liveCaptionState.timeline && sender.tab?.id === liveCaptionState.tabId &&
+        sender.documentId !== liveCaptionState.timelineDocument) {
+      liveCaptionState.timeline = false;
+      liveCaptionState.scanning = liveCaptionState.prepared = false;
+      chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_TIMELINE', active: false }).catch(() => {});
+    }
+    const state = getLiveCaptionSnapshot();
+    if (sender.tab && sender.tab.id !== state.tabId) state.active = false;
+    sendResponse({ success: true, state });
     return false;
   }
 
@@ -704,9 +781,46 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (['LIVE_CAPTION_TIMELINE', 'LIVE_CAPTION_CUE', 'LIVE_CAPTION_SCAN_PART'].includes(msg.action)) {
+    const state = liveCaptionState;
+    const cfg = state.config;
+    if (!state.active || sender.tab?.id !== state.tabId || msg.session !== state.startedAt ||
+        cfg?.whisperPreset !== 'browser') return false;
+    if (msg.action === 'LIVE_CAPTION_TIMELINE') {
+      state.scanning = msg.active === true && msg.scanning === true;
+      state.prepared = msg.active === true && msg.prepared === true;
+      state.timeline = msg.active === true && (cfg.whisperUseTimeline !== false || state.scanning || state.prepared);
+      state.timelineDocument = sender.documentId;
+      state.lastDelivered = state.segmentSeq;
+      state.lastError = '';
+      chrome.runtime.sendMessage({
+        target: 'offscreen', action: 'OFFSCREEN_TIMELINE', active: state.timeline
+      }).then(sendResponse, () => sendResponse({ success: false }));
+      return true;
+    }
+    if (!state.timeline || state.timelineDocument !== sender.documentId || state.paused) return false;
+    if (msg.action === 'LIVE_CAPTION_SCAN_PART') {
+      // Only the active document can submit short, mono PCM clips. These are
+      // processed exclusively by the browser worker, never by a server.
+      if (!state.scanning || typeof msg.pcm !== 'string' || msg.pcm.length > 300000) return false;
+      chrome.runtime.sendMessage({
+        target: 'offscreen', action: 'OFFSCREEN_SCAN_PART', pcm: msg.pcm
+      }).then(sendResponse, () => sendResponse({ error: 'Không liên lạc được với Whisper.' }));
+      return true;
+    }
+    const source = msg.language;
+    if ((!state.scanning && !state.prepared && cfg.whisperUseTimeline === false) || cfg.whisperShowTranslation === false ||
+        !['ja', 'vi'].includes(source) || typeof msg.text !== 'string' || msg.text.length > 500 ||
+        (cfg.whisperDirection !== 'auto' && !(cfg.whisperDirection || 'ja-vi').startsWith(source + '-'))) return false;
+    translateLiveCaptionText(msg.text, source, source === 'ja' ? 'vi' : 'ja', cfg)
+      .then(sendResponse, () => sendResponse({ skipped: true }));
+    return true;
+  }
+
   if (msg.action === 'LIVE_CAPTION_SET_PAUSED') {
     const nextPaused = Boolean(msg.paused);
     liveCaptionState.paused = nextPaused;
+    if (nextPaused) liveCaptionState.lastDelivered = liveCaptionState.segmentSeq;
     chrome.runtime.sendMessage({
       target: 'offscreen',
       action: 'OFFSCREEN_SET_PAUSED',
@@ -719,6 +833,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.action === 'LIVE_CAPTION_UPDATE_CONFIG') {
     const nextCfg = { ...(liveCaptionState.config || {}), ...(msg.config || {}) };
+    // Never redirect audio already captured in browser mode to a server.
+    if (liveCaptionState.active) {
+      for (const key of ['whisperPreset', 'whisperBrowserModel', 'whisperBrowserDevice', 'whisperEndpoint', 'whisperModel']) {
+        nextCfg[key] = liveCaptionState.config[key];
+      }
+      if (['whisperDirection', 'whisperShowTranslation', 'whisperBrowserTranslation'].some(
+        key => nextCfg[key] !== liveCaptionState.config[key])) {
+        liveCaptionState.lastDelivered = liveCaptionState.segmentSeq;
+        liveCaptionState.lastError = '';
+        liveCaptionState.translationStatus = '';
+      }
+    }
     liveCaptionState.config = nextCfg;
     if (liveCaptionState.active) {
       chrome.runtime.sendMessage({
@@ -743,7 +869,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
 
+  if (msg.action === 'OFFSCREEN_TRANSLATION_STATUS') {
+    if (liveCaptionState.active && liveCaptionState.translationStatus !== msg.status) {
+      liveCaptionState.translationStatus = msg.status;
+      broadcastLiveCaptionState();
+    }
+    return false;
+  }
+
+  if (msg.action === 'OFFSCREEN_MODEL_STATUS') {
+    if (liveCaptionState.active && liveCaptionState.config?.whisperPreset === 'browser') {
+      liveCaptionState.modelStatus = msg.status;
+      broadcastLiveCaptionState();
+    }
+    return false;
+  }
+
   if (msg.action === 'OFFSCREEN_CAPTURE_ERROR') {
+    if (msg.fatal) {
+      stopLiveCaption(msg.error);
+      return false;
+    }
     liveCaptionState.lastError = msg.error || 'Lỗi Whisper cục bộ.';
     if (liveCaptionState.tabId) {
       chrome.tabs.sendMessage(liveCaptionState.tabId, {
@@ -761,10 +907,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.action === 'OFFSCREEN_TRANSCRIPTION_RESULT') {
-    if (!liveCaptionState.active || !liveCaptionState.tabId) return false;
+    if (!liveCaptionState.active || !liveCaptionState.tabId || liveCaptionState.paused || liveCaptionState.timeline) return false;
     (async () => {
       const targetTabId = liveCaptionState.tabId;
       const cfg = liveCaptionState.config || {};
+      const session = liveCaptionState.startedAt;
+      const seq = ++liveCaptionState.segmentSeq;
       const cleanText = String(msg.text || '').trim();
       if (!cleanText) return;
 
@@ -776,29 +924,53 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       let translatedText = '';
       let translationProvider = '';
-      if (cfg.whisperShowTranslation !== false) {
-        const tr = await translateLiveCaptionText(cleanText, sourceLang, targetLang, cfg);
-        translatedText = tr.translatedText || '';
-        translationProvider = tr.provider || '';
-      }
-
-      if (!liveCaptionState.active || liveCaptionState.tabId !== targetTabId) return;
-      liveCaptionState.lastError = '';
-
-      const segment = {
-        id: ++liveCaptionState.segmentSeq,
+      let warning = '';
+      const preview = cfg.whisperShowTranslation !== false;
+      const baseSegment = {
+        id: seq,
+        session,
         sourceText: cleanText,
-        translatedText,
-        japaneseText: sourceLang === 'ja' ? cleanText : (targetLang === 'ja' ? translatedText : ''),
-        vietnameseText: sourceLang === 'vi' ? cleanText : (targetLang === 'vi' ? translatedText : ''),
         sourceLang,
         targetLang,
         direction: `${sourceLang}-${targetLang}`,
         detectedLanguage: msg.detectedLanguage || '',
-        translationProvider,
         durationMs: msg.durationMs || 0,
         latencyMs: msg.latencyMs || 0,
         capturedAt: msg.capturedAt || Date.now()
+      };
+      if (preview) {
+        chrome.tabs.sendMessage(targetTabId, {
+          action: 'LIVE_CAPTION_SUBTITLE',
+          segment: {
+            ...baseSegment, pending: true,
+            japaneseText: sourceLang === 'ja' ? cleanText : '',
+            vietnameseText: sourceLang === 'vi' ? cleanText : ''
+          }
+        }).catch(() => {});
+      }
+      if (cfg.whisperShowTranslation !== false) {
+        const tr = await translateLiveCaptionText(cleanText, sourceLang, targetLang, cfg);
+        if (tr.skipped) return;
+        translatedText = tr.translatedText || '';
+        translationProvider = tr.provider || '';
+        warning = tr.warning || '';
+      }
+
+      if (!liveCaptionState.active || liveCaptionState.paused || liveCaptionState.tabId !== targetTabId ||
+          liveCaptionState.startedAt !== session || seq <= liveCaptionState.lastDelivered) return;
+      liveCaptionState.lastDelivered = seq;
+      const changed = liveCaptionState.lastError !== warning;
+      liveCaptionState.lastError = warning;
+      if (changed) broadcastLiveCaptionState();
+
+      const segment = {
+        ...baseSegment,
+        update: preview,
+        warning,
+        translatedText,
+        japaneseText: sourceLang === 'ja' ? cleanText : (targetLang === 'ja' ? translatedText : ''),
+        vietnameseText: sourceLang === 'vi' ? cleanText : (targetLang === 'vi' ? translatedText : ''),
+        translationProvider
       };
 
       chrome.tabs.sendMessage(targetTabId, {
@@ -930,6 +1102,8 @@ async function callGeminiGenerateContent(apiKey, targetModel, fullText, maxOutpu
 }
 
 async function performAiChatRequest(msg = {}) {
+  let providerName = 'AI API';
+  let targetEndpoint = '';
   try {
     const settingsRes = await new Promise(r => chrome.storage.local.get(['jpSettings'], r));
     const currentSettings = settingsRes?.jpSettings || DEFAULT_SETTINGS;
@@ -986,11 +1160,12 @@ async function performAiChatRequest(msg = {}) {
     }
 
     let resultText = '';
-    let providerName = provider;
+    providerName = provider;
     let availableModels = null;
 
     if (provider === 'gemini') {
       providerName = 'Google Gemini';
+      targetEndpoint = 'https://generativelanguage.googleapis.com';
       const requestedRawModel = model;
       model = normalizeGeminiModelId(model);
       const wasDeprecatedNormalized = model !== requestedRawModel.replace(/^models\//i, '');
@@ -1030,6 +1205,7 @@ async function performAiChatRequest(msg = {}) {
       }
     } else if (provider === 'claude') {
       providerName = 'Anthropic Claude';
+      targetEndpoint = 'https://api.anthropic.com/v1/messages';
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 20000);
 
@@ -1078,6 +1254,7 @@ async function performAiChatRequest(msg = {}) {
           endpoint += endpoint.endsWith('/v1') ? '/chat/completions' : '/v1/chat/completions';
         }
       }
+      targetEndpoint = endpoint;
 
       const headers = { 'Content-Type': 'application/json' };
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
@@ -1128,9 +1305,17 @@ async function performAiChatRequest(msg = {}) {
       ...(Array.isArray(availableModels) && availableModels.length > 0 ? { availableModels } : {})
     };
   } catch (err) {
+    const rawMsg = String((err && err.message) || '');
+    if (/Failed to fetch|NetworkError|ECONNREFUSED/i.test(rawMsg)) {
+      const targetLabel = targetEndpoint ? `${providerName} (${targetEndpoint})` : (providerName || 'AI API');
+      return {
+        success: false,
+        error: `Không kết nối được tới ${targetLabel}. Hãy kiểm tra kết nối mạng, URL endpoint hoặc server AI cục bộ.`
+      };
+    }
     return {
       success: false,
-      error: err.message || 'Lỗi không xác định khi kết nối với AI API.'
+      error: rawMsg || 'Lỗi không xác định khi kết nối với AI API.'
     };
   }
 }

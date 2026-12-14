@@ -1,6 +1,6 @@
 /**
  * Offscreen Document for Tab Audio Capture, Energy-based VAD, WAV Encoding,
- * and Serialized Local Whisper (localhost) Transcription Requests.
+ * and serialized Whisper transcription in a worker or on a configured server.
  */
 (function () {
   'use strict';
@@ -9,14 +9,18 @@
   const TARGET_RATE = Utils.TARGET_SAMPLE_RATE; // 16000 Hz
   const PRE_ROLL_MAX_SAMPLES = Math.floor(TARGET_RATE * 0.28); // 280ms pre-roll
   const MIN_SPEECH_SAMPLES = Math.floor(TARGET_RATE * 0.45);   // 450ms minimum speech
-  const SILENCE_CUT_SAMPLES = Math.floor(TARGET_RATE * 0.52);  // 520ms silence to end utterance
-  const SOFT_PAUSE_SAMPLES = Math.floor(TARGET_RATE * 0.16);   // 160ms brief pause after 3.8s
-  const SOFT_SPLIT_MIN_SAMPLES = Math.floor(TARGET_RATE * 3.8);
-  const MAX_QUEUE_LENGTH = 3;
+  const SILENCE_CUT_SAMPLES = Math.floor(TARGET_RATE * 0.30);
+  const SOFT_PAUSE_SAMPLES = Math.floor(TARGET_RATE * 0.16);
+  const SOFT_SPLIT_MIN_SAMPLES = Math.floor(TARGET_RATE * 1.9);
 
   let isCapturing = false;
   let isPaused = false;
   let activeConfig = {};
+  let browserCaption = null;
+  let browserReady = false;
+  let warmTranslation = false;
+  let inferenceMs = 0;
+  let timelineActive = false;
 
   let mediaStream = null;
   let audioCtx = null;
@@ -34,6 +38,7 @@
   let isSpeaking = false;
   let maxSpeechRms = 0;
   let lastLevelEmitAt = 0;
+  let heartbeat = null;
 
   // Transcription queue state
   let pendingQueue = [];
@@ -76,11 +81,8 @@
     const durationMs = Math.round((pcm.length / TARGET_RATE) * 1000);
     resetVadState();
 
-    const wavBytes = Utils.encodeWavPcm16(pcm, TARGET_RATE);
-    const wavBlob = new Blob([wavBytes], { type: 'audio/wav' });
-
     enqueueTranscription({
-      blob: wavBlob,
+      pcm,
       durationMs,
       capturedAt: Date.now(),
       generation: captureGeneration
@@ -105,8 +107,17 @@
       }).catch(() => {});
     }
 
+    if (timelineActive) return;
     const silenceThreshold = Math.max(0.003, Math.min(0.1, Number(activeConfig.whisperSilenceThreshold) || 0.012));
-    const maxChunkSec = Math.max(2.5, Math.min(10, Number(activeConfig.whisperMaxChunkSec) || 5.0));
+    if (rms >= silenceThreshold && browserCaption && !warmTranslation &&
+        activeConfig.whisperShowTranslation !== false && activeConfig.whisperBrowserTranslation !== 'online') {
+      warmTranslation = true;
+      browserCaption.prepareTranslation(activeConfig.whisperDirection);
+    }
+    if (browserCaption && !browserReady) return;
+    // Allow a little headroom on slower CPUs so smaller chunks do not build a backlog.
+    const ceiling = Math.max(2.5, Math.min(10, Number(activeConfig.whisperMaxChunkSec) || 5));
+    const maxChunkSec = Math.min(ceiling, Math.max(2.6, inferenceMs / 850));
     const maxChunkSamples = Math.floor(TARGET_RATE * maxChunkSec);
 
     if (!isSpeaking) {
@@ -152,8 +163,13 @@
   }
 
   function enqueueTranscription(job) {
-    while (pendingQueue.length >= MAX_QUEUE_LENGTH) {
-      pendingQueue.shift();
+    // Keep one waiting batch. Merge short phrases while the worker is busy,
+    // dropping stale audio if recognition can't keep up with playback.
+    const previous = pendingQueue.pop();
+    if (previous && previous.generation === job.generation &&
+        job.capturedAt - previous.capturedAt < 3500 && previous.durationMs + job.durationMs <= 5000) {
+      job.pcm = Utils.concatFloat32Arrays([previous.pcm, job.pcm]);
+      job.durationMs += previous.durationMs;
     }
     pendingQueue.push(job);
     drainQueue();
@@ -169,7 +185,8 @@
     const resolved = Utils.resolveWhisperConfig(activeConfig);
     const langCode = getWhisperLanguageCode(resolved.direction);
     const formData = new FormData();
-    formData.append('file', job.blob, 'chunk.wav');
+    const wav = Utils.encodeWavPcm16(job.pcm, TARGET_RATE);
+    formData.append('file', new Blob([wav], { type: 'audio/wav' }), 'chunk.wav');
 
     if (resolved.isWhisperCpp) {
       formData.append('temperature', '0.0');
@@ -216,6 +233,9 @@
       return Utils.parseWhisperResponse(rawData);
     } catch (err) {
       clearTimeout(timeoutId);
+      if (err && err.name !== 'AbortError' && /Failed to fetch|NetworkError|ECONNREFUSED/i.test(String(err.message || ''))) {
+        throw new Error(`Không kết nối được tới máy chủ Whisper (${resolved.endpoint}). Hãy chạy Whisper server trên máy và kiểm tra đúng cổng/CORS.`);
+      }
       throw err;
     } finally {
       if (activeFetchController === controller) {
@@ -234,8 +254,20 @@
 
       const startedAt = Date.now();
       try {
-        const parsed = await sendToLocalWhisper(job);
+        const parsed = browserCaption
+          ? await browserCaption.transcribe(job.pcm, getWhisperLanguageCode(activeConfig.whisperDirection))
+          : await sendToLocalWhisper(job);
+        if (job.respond) {
+          if (job.generation !== captureGeneration) job.respond({ cancelled: true });
+          else job.respond({
+            text: Utils.isLikelyWhisperHallucination(parsed.text, parsed) ? '' : parsed.text,
+            language: parsed.language
+          });
+          continue;
+        }
         if (!isCapturing || job.generation !== captureGeneration) continue;
+        const latencyMs = Date.now() - startedAt;
+        inferenceMs = inferenceMs ? inferenceMs * 0.7 + latencyMs * 0.3 : latencyMs;
 
         if (!Utils.isLikelyWhisperHallucination(parsed.text, parsed)) {
           chrome.runtime.sendMessage({
@@ -243,17 +275,26 @@
             text: parsed.text,
             detectedLanguage: parsed.language,
             durationMs: job.durationMs,
-            latencyMs: Date.now() - startedAt,
+            latencyMs,
             capturedAt: job.capturedAt
           }).catch(() => {});
         }
       } catch (err) {
+        if (job.respond) {
+          job.respond({ error: err.message || 'Lỗi nhận diện âm thanh.' });
+          continue;
+        }
         if (err && err.name === 'AbortError') continue;
         if (!isCapturing || job.generation !== captureGeneration) continue;
         chrome.runtime.sendMessage({
           action: 'OFFSCREEN_CAPTURE_ERROR',
+          fatal: Boolean(browserCaption),
           error: err && err.message ? err.message : 'Không thể kết nối tới máy chủ Whisper cục bộ.'
         }).catch(() => {});
+        if (browserCaption) {
+          browserReady = false;
+          pendingQueue = [];
+        }
       }
     }
 
@@ -264,6 +305,9 @@
     await stopCapture();
 
     activeConfig = { ...(config || {}) };
+    warmTranslation = false;
+    inferenceMs = 0;
+    timelineActive = false;
     captureGeneration += 1;
     isCapturing = true;
     isPaused = false;
@@ -335,6 +379,35 @@
         scriptNode.connect(muteGainNode);
       }
 
+      // Preserve the service worker's session state across long pauses or
+      // silent tracks where the worklet isn't producing audio-level messages.
+      heartbeat = setInterval(() => {
+        if (isCapturing && Date.now() - lastLevelEmitAt > 15000) {
+          chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_GET_STATE' }).catch(() => {});
+        }
+      }, 20000);
+      if (activeConfig.whisperPreset === 'browser') {
+        const instance = new BrowserCaption(activeConfig, status => {
+          if (browserCaption === instance) {
+            chrome.runtime.sendMessage({ action: 'OFFSCREEN_MODEL_STATUS', status }).catch(() => {});
+          }
+        }, status => {
+          if (browserCaption === instance && isCapturing) {
+            chrome.runtime.sendMessage({ action: 'OFFSCREEN_TRANSLATION_STATUS', status }).catch(() => {});
+          }
+        });
+        browserCaption = instance;
+        instance.load().then(() => {
+          if (browserCaption === instance) browserReady = true;
+        }).catch(error => {
+          if (browserCaption !== instance) return;
+          chrome.runtime.sendMessage({
+            action: 'OFFSCREEN_CAPTURE_ERROR',
+            error: 'Không nạp được Whisper. Kiểm tra mạng và dung lượng, rồi bật lại. ' + error.message,
+            fatal: true
+          }).catch(() => {});
+        });
+      }
       return { success: true };
     } catch (err) {
       await stopCapture();
@@ -347,6 +420,11 @@
 
   async function stopCapture() {
     isCapturing = false;
+    clearInterval(heartbeat);
+    heartbeat = null;
+    browserCaption?.close();
+    browserCaption = null;
+    browserReady = false;
     isPaused = false;
     captureGeneration += 1;
     pendingQueue = [];
@@ -412,14 +490,48 @@
       return true;
     }
 
+    if (msg.action === 'OFFSCREEN_TRANSLATE' && browserCaption) {
+      browserCaption.translate(msg.text, msg.sourceLang, msg.targetLang)
+        .then(sendResponse, error => sendResponse({ error: error.message }));
+      return true;
+    }
+
     if (msg.action === 'OFFSCREEN_STOP_CAPTURE') {
       stopCapture().then(() => sendResponse({ success: true }));
       return true;
     }
 
+    if (msg.action === 'OFFSCREEN_SCAN_PART') {
+      if (!timelineActive || !browserCaption || isPaused || !isCapturing) {
+        sendResponse({ cancelled: true });
+        return false;
+      }
+      // Wait for model loading or the previous live inference. Never put
+      // pre-recorded speech in the live queue that drops old utterances.
+      if (!browserReady || isProcessingQueue) {
+        sendResponse({ retry: true });
+        return false;
+      }
+      const bytes = Uint8Array.from(atob(msg.pcm), ch => ch.charCodeAt(0));
+      const pcm = Float32Array.from(new Int16Array(bytes.buffer), sample => sample / 32768);
+      pendingQueue.push({ pcm, generation: captureGeneration, respond: sendResponse });
+      drainQueue();
+      return true;
+    }
+
+    if (msg.action === 'OFFSCREEN_TIMELINE') {
+      timelineActive = Boolean(msg.active);
+      captureGeneration++;
+      resetVadState();
+      pendingQueue = [];
+      sendResponse({ success: true });
+      return false;
+    }
+
     if (msg.action === 'OFFSCREEN_SET_PAUSED') {
       isPaused = Boolean(msg.paused);
       if (isPaused) {
+        captureGeneration++;
         resetVadState();
         pendingQueue = [];
       }
@@ -428,6 +540,16 @@
     }
 
     if (msg.action === 'OFFSCREEN_UPDATE_CONFIG') {
+      if (msg.config?.whisperShowTranslation === false || msg.config?.whisperBrowserTranslation === 'online' ||
+          (browserCaption?.translationFailed && msg.config?.whisperDirection !== activeConfig.whisperDirection)) {
+        browserCaption?.resetTranslation();
+        warmTranslation = false;
+      }
+      if (msg.config?.whisperDirection && msg.config.whisperDirection !== activeConfig.whisperDirection) {
+        captureGeneration++;
+        pendingQueue = [];
+        resetVadState();
+      }
       activeConfig = { ...activeConfig, ...(msg.config || {}) };
       sendResponse({ success: true });
       return false;

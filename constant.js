@@ -59,7 +59,7 @@
         DEFAULT_SPEECH_PITCH: 1.0,
         DEFAULT_AI_PROVIDER: 'gemini',
         DEFAULT_AI_MODEL: 'gemini-flash-latest',
-        DEFAULT_WHISPER_PRESET: 'openai',
+        DEFAULT_WHISPER_PRESET: 'browser',
         DEFAULT_WHISPER_ENDPOINT: 'http://127.0.0.1:8000/v1/audio/transcriptions',
         DEFAULT_WHISPER_MODEL: 'Systran/faster-whisper-small',
         DEFAULT_DECKS: ['Mặc định', 'Từ vựng JLPT', 'IT & Công nghệ', 'Đời sống & Manga']
@@ -113,6 +113,10 @@
 
         // === Live Audio Recognition (Local Whisper + TabCapture) ===
         whisperPreset: CONFIG.DEFAULT_WHISPER_PRESET,
+        whisperBrowserModel: 'tiny',
+        whisperBrowserDevice: 'auto',
+        whisperBrowserTranslation: 'local',
+        whisperUseTimeline: true,
         whisperEndpoint: CONFIG.DEFAULT_WHISPER_ENDPOINT,
         whisperModel: CONFIG.DEFAULT_WHISPER_MODEL,
         whisperDirection: 'ja-vi', // 'ja-vi' | 'vi-ja' | 'auto'

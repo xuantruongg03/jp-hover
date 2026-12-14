@@ -38,7 +38,7 @@
         <img src="../icons/icon48.png" class="logo-img" alt="ZYNO Nihon Logo">
         <div>
           <h1 class="title">ZYNO Nihon</h1>
-          <p class="subtitle">Japanese Immersion &amp; Furigana (v2.0.0)</p>
+          <p class="subtitle">Japanese Immersion &amp; Furigana <span id="extension-version"></span></p>
         </div>
       </div>
       
@@ -178,7 +178,7 @@
         <div class="section-header-row">
           <h2 class="section-title">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 4px;"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg>
-            Phụ đề Âm thanh (Whisper Local)
+            Phụ đề âm thanh
           </h2>
           <button type="button" id="btn-test-whisper" class="preview-voice-btn" style="white-space:nowrap;flex-shrink:0;" title="Kiểm tra kết nối máy chủ Whisper cục bộ">
             <span>Kiểm tra kết nối</span>
@@ -191,8 +191,8 @@
             <span id="live-caption-btn-text">Bật phụ đề âm thanh tab này (Alt+L)</span>
           </button>
           <div class="anki-status-row" style="margin-top: 6px;">
-            <span class="anki-status-label">Máy chủ Whisper:</span>
-            <span id="whisper-status-badge" class="anki-status-badge">⚪ Chưa kiểm tra</span>
+            <span class="anki-status-label">Whisper</span>
+            <span id="whisper-status-badge" class="anki-status-badge" role="status">Chưa bật</span>
           </div>
         </div>
 
@@ -209,17 +209,56 @@
           </div>
 
           <div style="margin-bottom: 8px;">
-            <label class="anki-label" for="select-whisper-preset">Loại máy chủ Whisper cục bộ (localhost):</label>
+            <label class="anki-label" for="select-whisper-preset">Nhận diện giọng nói</label>
             <div class="select-wrapper">
               <select id="select-whisper-preset" class="custom-select" style="width: 100%;">
-                <option value="openai" selected>faster-whisper-server / Speaches (Port 8000)</option>
+                <option value="browser" selected>Trong trình duyệt · Không cần máy chủ</option>
+                <option value="openai">faster-whisper-server / Speaches (Port 8000)</option>
                 <option value="whispercpp">whisper.cpp server (/inference - Port 8080)</option>
                 <option value="custom">Tùy chỉnh URL khác (localhost)</option>
               </select>
             </div>
           </div>
 
-          <div class="anki-config-row">
+          <div id="whisper-browser-options">
+            <div class="anki-config-row">
+              <div class="anki-field">
+                <label class="anki-label" for="whisper-browser-model">Mô hình</label>
+                <select id="whisper-browser-model" class="custom-select">
+                  <option value="tiny">Tiny · Nhanh</option>
+                  <option value="base">Base · Chi tiết</option>
+                </select>
+              </div>
+              <div class="anki-field">
+                <label class="anki-label" for="whisper-browser-device">Xử lý</label>
+                <select id="whisper-browser-device" class="custom-select">
+                  <option value="auto">Tự động · GPU / CPU</option>
+                  <option value="wasm">Chỉ CPU</option>
+                </select>
+              </div>
+            </div>
+            <p class="whisper-note">Lần đầu bật, Chrome tải mô hình từ Hugging Face và lưu vào bộ nhớ đệm. Âm thanh được xử lý trên máy.</p>
+            <p class="whisper-note"><b>Quét nền</b> đọc phần âm thanh YouTube đã nạp sẵn trong khi bạn xem bình thường. Nếu không đọc được, tiện ích quay về phụ đề có sẵn hoặc nghe trực tiếp.</p>
+            <label class="option-item">
+              <span class="option-label">Ưu tiên phụ đề có sẵn · Đọc trước 15 giây</span>
+              <input type="checkbox" id="opt-whisper-timeline" checked>
+            </label>
+            <p class="whisper-note">Trên YouTube, mở “Hiện bản chép lời” đúng ngôn ngữ đang nghe. Nếu không có mốc thời gian hoặc đang xem trực tiếp, tiện ích dùng Whisper.</p>
+            <div id="whisper-translation-options">
+              <label class="anki-label" for="whisper-browser-translation">Dịch phụ đề</label>
+              <select id="whisper-browser-translation" class="custom-select">
+                <option value="local">Trên máy · Tự động (Chrome hoặc M2M100)</option>
+                <option value="online">Trực tuyến · Gửi văn bản tới Google hoặc AI</option>
+              </select>
+              <div id="whisper-language-pack">
+                <button type="button" id="btn-whisper-pack" class="preview-voice-btn">Tải gói dịch Chrome</button>
+                <span class="whisper-note" id="whisper-pack-status" role="status"></span>
+                <p class="whisper-note">Ưu tiên Chrome để giảm độ trễ. Nếu chưa có gói, tiện ích tự tải M2M100 (~640 MB) khi bắt đầu nghe hoặc dịch phụ đề.</p>
+              </div>
+            </div>
+          </div>
+          <p id="whisper-running-note" class="whisper-note" hidden>Dừng phụ đề để đổi mô hình hoặc nơi xử lý âm thanh.</p>
+          <div class="anki-config-row" id="whisper-server-options" hidden>
             <div class="anki-field">
               <label class="anki-label" for="whisper-endpoint">Endpoint URL:</label>
               <input type="text" id="whisper-endpoint" class="custom-api-input" value="http://127.0.0.1:8000/v1/audio/transcriptions" placeholder="http://127.0.0.1:8000/v1/audio/transcriptions">
@@ -254,8 +293,8 @@
             </label>
           </div>
 
-          <details class="whisper-guide-details">
-            <summary>📖 Hướng dẫn chạy Whisper cục bộ miễn phí (100% Offline STT)</summary>
+          <details class="whisper-guide-details" id="whisper-server-guide">
+            <summary>Hướng dẫn chạy máy chủ Whisper cục bộ</summary>
             <div class="whisper-guide-body">
               <p><strong>Cách 1 (Khuyên dùng - faster-whisper-server / Speaches):</strong></p>
               <code>docker run -p 8000:8000 --rm ghcr.io/speaches-ai/speaches:latest-cpu</code>
