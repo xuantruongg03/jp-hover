@@ -1028,6 +1028,28 @@ class JapaneseEngine {
   resolveContextualPronunciation(cleanWord, fullText = '', offset = 0, dictEntry = null) {
     const contextBefore = fullText ? fullText.slice(0, offset).trim() : '';
     const contextAfter = fullText ? fullText.slice(offset + cleanWord.length).trim() : '';
+    // Preserve the inflected ending when a different sense changes the stem.
+    const stem = (kana, meaning) => {
+      const reading = kana + cleanWord.slice(1);
+      return { reading, speechText: reading, preferMeaning: true, meaning };
+    };
+    if (dictEntry?.baseWord === '開く' && cleanWord.startsWith('開')) {
+      if (/(?:会議|会合|パーティー|式|大会|イベント|集会|講座)を$/.test(contextBefore)) return stem('ひら', 'Tổ chức, mở (cuộc họp, sự kiện)');
+      if (/(?:店|口座|支店|事務所)を$/.test(contextBefore)) return stem('ひら', 'Mở, thành lập (cửa hàng, tài khoản)');
+      if (/を$/.test(contextBefore)) return stem('ひら', 'Mở ra, mở rộng');
+      if (/(?:ドア|戸|門|窓|店|扉)が$/.test(contextBefore)) return stem('あ', 'Mở, mở ra (tự động từ)');
+    }
+    if (dictEntry?.baseWord === '空く' && cleanWord.startsWith('空')) {
+      if (/(?:お腹|おなか|腹)が$/.test(contextBefore)) return stem('す', 'Đói bụng');
+      if (/(?:電車|バス|道|道路|店)が$/.test(contextBefore)) return stem('す', 'Vắng, thưa người, bớt đông');
+      if (/(?:時間|席|部屋|手)が$/.test(contextBefore)) return stem('あ', 'Trống chỗ, rảnh');
+    }
+    if (dictEntry?.baseWord === '辛い' && cleanWord.startsWith('辛')) {
+      if (/(料理|カレー|スープ|ラーメン|唐辛子|食べ物)(は|が|も)$/.test(contextBefore) ||
+          /^(料理|カレー|スープ|ラーメン|食べ物)/.test(contextAfter)) return stem('から', 'Cay (vị của món ăn)');
+      if (/(仕事|生活|人生|別れ|気持ち|練習|毎日)(は|が|も)$/.test(contextBefore) ||
+          /^(経験|気持ち|思い|時|日々|仕事|生活)/.test(contextAfter)) return stem('つら', 'Đau khổ, khó chịu đựng, vất vả');
+    }
     if (cleanWord === 'より' && this.analyzeComparison(fullText)) {
       return { reading: 'より', speechText: 'より', preferMeaning: true,
         meaning: 'So với, hơn. Từ đứng trước より là mốc so sánh.' };
@@ -2022,7 +2044,26 @@ class JapaneseEngine {
       ? `${options.provider || 'gemini'}_${options.model || ''}`
       : 'google';
     const comparison = !isVi && this.analyzeComparison(cleanText);
-    if (comparison && engineType === 'google' && !options.onlineOnly) return comparison;
+    if (comparison && (engineType === 'google' || options.localOnly) && !options.onlineOnly) return comparison;
+    if (options.localOnly) {
+      if (options.signal?.aborted) return null;
+      const direction = sl + '-' + tl;
+      const phrase = !isVi && typeof offlineJapanese !== 'undefined' &&
+        offlineJapanese.entry(cleanText.replace(/[。！!]$/, ''));
+      if (phrase && ['exp', 'int'].includes(phrase.item.pos)) {
+        return { meaning: phrase.item.m, direction, provider: 'Bunchaway · Cụm từ' };
+      }
+      const key = 'chrome:' + direction + ':' + cleanText;
+      if (this.onlineCache.has(key)) return this.onlineCache.get(key);
+      try {
+        const text = await chrome.runtime.sendMessage({ action: 'TRANSLATE_LOCAL_SENTENCE', text: cleanText, direction });
+        const meaning = this.sanitizeRemoteText(text);
+        if (!meaning || options.signal?.aborted) return null;
+        const result = { meaning, direction, provider: 'Chrome · Trên máy' };
+        this._setOnlineCache(key, result);
+        return result;
+      } catch (_) { return null; }
+    }
     const cacheKey = `sent_${sl}_${tl}_${engineType}_${providerKey}_${cleanText}`;
     if (this.onlineCache.has(cacheKey)) {
       return this.onlineCache.get(cacheKey);

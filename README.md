@@ -33,7 +33,9 @@ Khác biệt hoàn toàn với các phần mềm thương mại đắt đỏ (nh
 
 - Nhập từ bằng Kanji, kana, romaji hoặc nghĩa tiếng Việt. Thử `食べました` để xem cách đọc và dạng gốc `食べる`, hoặc `はし` để xem các từ đồng âm. Nhập một chữ như `涼` để xem âm Hán Việt, On và Kun.
 - Nhập câu ngắn như `北海道は大阪より涼しいです` để xem bản dịch “Hokkaido mát hơn Osaka” và các từ theo thứ tự trong câu. Một số câu so sánh khẳng định được xử lý ngay trên máy. Gợi ý chính tả chỉ thay đổi câu khi bạn chọn.
-- Chế độ **Dịch trực tuyến** gửi văn bản đến Google Translate. Trong các chế độ tra cứu thông thường, nếu từ điển hoặc quy tắc tại chỗ chưa đủ, tiện ích vẫn có thể gọi dịch vụ dịch đã cấu hình.
+- **Ngoại tuyến** tra 358.558 mục từ Nhật–Việt được đóng gói sẵn, trong đó 344.460 có cách đọc. Có thể gõ `冷蔵庫`, `れいぞうこ`, `reizouko`, “tủ lạnh” hoặc “tu lanh”. Nghĩa từ [Bunchaway](https://github.com/bunchaway/tu-dien-nhat-viet), cách đọc và từ loại từ [JMdict](https://www.edrdg.org/edrdg/licence.html). Xem [nguồn, giấy phép và cách tạo lại dữ liệu](data/javi/NOTICE.md).
+- Để dịch cả câu khi mất mạng, khi còn mạng vào **Phụ đề âm thanh → Trong trình duyệt → Trên máy → Tải gói dịch Chrome** và chờ tải xong. Bấm **Alt + S → Ngoại tuyến**. Nếu chưa có gói, các cụm từ, mẫu so sánh và phân tích từ vựng tại chỗ vẫn hoạt động. Tiện ích không ghép các nghĩa rời thành một bản dịch giả định.
+- Chế độ **Dịch trực tuyến** gửi văn bản đến Google Translate. Các chế độ tra cứu thông thường vẫn có thể dùng mạng khi thiếu kết quả. Tắt dự phòng trực tuyến trong cài đặt nếu chỉ muốn tra trên máy khi rê chuột. Phụ đề âm thanh có cấu hình dịch riêng.
 
 ### Phụ đề âm thanh Nhật ⇄ Việt
 

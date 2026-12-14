@@ -7,7 +7,7 @@
   },
   "name": "ZYNO Nihon - Tiếng Nhật, Furigana & SRS Flashcards",
   "short_name": "ZYNO Nihon",
-  "version": "2.1.10",
+  "version": "2.2.0",
   "description": "Rê chuột hiển thị Furigana, Hán-Việt, Nét vẽ Kanji, Dịch câu AI, Phụ đề YouTube/Netflix, AnkiConnect & SRS Flashcards miễn phí.",
   "homepage_url": "https://zyno.top/products/zyno-nihon",
   "icons": {
@@ -94,6 +94,7 @@
         "data/grammar_rules.js",
         "data/dictionary_expanded.js",
         "data/dictionary.js",
+        "content/offline_lookup.js",
         "content/engine.js",
         "content/subtitles.js",
         "offscreen/audio_utils.js",

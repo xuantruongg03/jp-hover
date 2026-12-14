@@ -17,6 +17,8 @@
   let isPaused = false;
   let activeConfig = {};
   let browserCaption = null;
+  let sentenceTranslator = null;
+  let sentenceIdleTimer;
   let browserReady = false;
   let modelStartTimer = null;
   let modelStarted = false;
@@ -516,6 +518,23 @@
 
     if (msg.action === 'OFFSCREEN_START_CAPTURE') {
       startCapture(msg.streamId, msg.config).then(sendResponse);
+      return true;
+    }
+
+    if (msg.action === 'OFFSCREEN_LOCAL_SENTENCE') {
+      // Use only an installed Chrome pack. Do not start tab capture, Whisper,
+      // an M2M100 download or a network translation for a dictionary query.
+      sentenceTranslator ??= new BrowserCaption({});
+      const [source, target] = msg.direction.split('-');
+      clearTimeout(sentenceIdleTimer);
+      sentenceTranslator.translateWithChrome(msg.text, source, target)
+        .then(sendResponse, () => sendResponse('')).finally(() => {
+          clearTimeout(sentenceIdleTimer);
+          sentenceIdleTimer = setTimeout(() => {
+            sentenceTranslator?.close();
+            sentenceTranslator = null;
+          }, 60000);
+        });
       return true;
     }
 

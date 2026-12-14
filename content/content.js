@@ -94,6 +94,7 @@
   let currentSelectedText = '';
   let savedWordsSet = new Set();
   let currentContextSentence = '';
+  let hoverLookup, sentenceLookup;
   let lastUserTypingTime = 0;
   let strokeModalOverlay = null;
   let currentStrokeChar = '';
@@ -982,7 +983,7 @@
     } else if (data.meaning) {
       meaningText.textContent = data.meaning;
       meaningBox.style.display = 'flex';
-    } else if (settings.enableOnlineFallback !== false) {
+    } else if (settings.enableOnlineFallback !== false && navigator.onLine !== false) {
       meaningText.textContent = 'Đang tải nghĩa...';
       meaningBox.style.display = 'flex';
     } else {
@@ -1082,7 +1083,7 @@
     }
 
     // 8. Kích hoạt Online Fallback API nếu offline thiếu nghĩa
-    if (settings.enableOnlineFallback && (!data.hasOfflineMeaning || !data.meaning)) {
+    if (settings.enableOnlineFallback && navigator.onLine !== false && (!data.hasOfflineMeaning || !data.meaning)) {
       if (activeAbortController) {
         activeAbortController.abort();
       }
@@ -1415,8 +1416,9 @@
 
   function segmentSentenceToSpans(sentenceStr, sIdx) {
     if (!sentenceStr || typeof sentenceStr !== 'string') return '';
-    let segments = [];
-    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+    let segments = sentenceStr.length <= 240 && typeof japaneseEngine !== 'undefined'
+      ? japaneseEngine.tokenizeJapanese(sentenceStr).map(t => ({ segment: t.word, index: t.start })) : [];
+    if (!segments.length && typeof Intl !== 'undefined' && Intl.Segmenter) {
       try {
         const seg = new Intl.Segmenter('ja', { granularity: 'word' });
         segments = Array.from(seg.segment(sentenceStr));
@@ -1450,6 +1452,13 @@
       return;
     }
     if (!sentenceCard) return;
+    sentenceLookup?.abort();
+    sentenceLookup = new AbortController();
+    const { signal } = sentenceLookup;
+    if (typeof offlineJapanese !== 'undefined' && isJapaneseText(text)) {
+      await offlineJapanese.prepare(text.slice(0, 240), signal);
+      if (signal.aborted) return;
+    }
 
     justOpenedSentenceCardAt = Date.now();
     hideSelectionBadge();
@@ -1519,6 +1528,7 @@
       </div>
 
       <div id="jp-sentence-source-box" class="jp-sentence-source-box">${chunksHtml}</div>
+      <div id="jp-sentence-word" hidden></div>
 
       <!-- Segmented Tab Navigation -->
       <div class="jp-st-tabs-bar">
@@ -1529,7 +1539,7 @@
 
       <div id="jp-st-pane-translate" class="jp-st-pane active">
         <div id="jp-sentence-meaning" class="jp-sentence-meaning">
-          Đang dịch câu qua API...
+          Đang dịch câu…
         </div>
       </div>
 
@@ -1543,6 +1553,17 @@
     `;
 
     const sourceElem = sentenceCard.querySelector('#jp-sentence-source-box');
+    const wordDetails = sentenceCard.querySelector('#jp-sentence-word');
+    sourceElem.addEventListener('mouseover', event => {
+      const span = event.target.closest('.jp-reading-word');
+      if (!span) return;
+      const sentence = chunks[Number(span.dataset.sIdx)];
+      const info = japaneseEngine.analyze(span.textContent, sentence, Number(span.dataset.start));
+      wordDetails.hidden = !info?.meaning;
+      if (info?.meaning) {
+        wordDetails.textContent = [info.word, info.reading !== info.word && info.reading, info.meaning].filter(Boolean).join(' · ');
+      }
+    });
     const audioBtn = sentenceCard.querySelector('#jp-sentence-audio');
     const copySentenceBtn = sentenceCard.querySelector('#jp-sentence-copy');
 
@@ -1727,12 +1748,14 @@
         ? 'google'
         : configuredEngine;
       const res = await japaneseEngine.translateSentence(text, {
+        signal, localOnly: navigator.onLine === false || settings.enableOnlineFallback === false,
         engine: effectiveEngine,
         apiKey: settings.aiApiKey || settings.geminiApiKey || '',
         provider: settings.aiProvider || 'gemini',
         model: settings.aiModel || 'gemini-flash-latest',
         customEndpoint: settings.aiCustomEndpoint || ''
       });
+      if (signal.aborted) return;
       if (res && res.meaning) {
         const mElem = sentenceCard.querySelector('#jp-sentence-meaning');
         const bElem = sentenceCard.querySelector('#jp-sentence-api-badge');
@@ -1755,10 +1778,17 @@
           }
         }
       }
+      if (!res?.meaning) {
+        const badge = sentenceCard.querySelector('#jp-sentence-api-badge');
+        const meaning = sentenceCard.querySelector('#jp-sentence-meaning');
+        if (badge) badge.textContent = 'Tra từng từ';
+        if (meaning) meaning.textContent = 'Chưa có bản dịch cả câu. Rê chuột lên từng từ hoặc tải gói dịch Chrome.';
+      }
     } catch (_) {}
   }
 
   function hideSentenceCard() {
+    sentenceLookup?.abort();
     stopSentenceReading();
     if (sentenceCard) {
       sentenceCard.classList.remove('visible');
@@ -1916,6 +1946,7 @@
   }
 
   function hideTooltip(force = false) {
+    hoverLookup?.abort();
     if (isPinned && !force) return;
     
     if (activeAbortController) {
@@ -2076,8 +2107,11 @@
   }
 
   // 10. Xử lý nhận diện ký tự dưới con trỏ & tính Range highlight
-  function processHover(clientX, clientY) {
+  async function processHover(clientX, clientY) {
     if (isMouseOverTooltip || isPinned || isSelectingOnPage || isStrokeModalOpen()) return;
+    hoverLookup?.abort();
+    hoverLookup = new AbortController();
+    const { signal } = hoverLookup;
 
     const selection = window.getSelection();
     if (selection && selection.toString().trim().length > 0) {
@@ -2096,6 +2130,10 @@
         const lcOffset = !isNaN(lcOffsetAttr) && lcOffsetAttr >= 0
           ? lcOffsetAttr
           : Math.max(0, lcSentence.indexOf(rawLcWord));
+        if (typeof offlineJapanese !== 'undefined') {
+          await offlineJapanese.prepare(lcSentence.slice(Math.max(0, lcOffset - 12), lcOffset + 24), signal);
+          if (signal.aborted || !wordSpan.isConnected || isPinned || isMouseOverTooltip) return;
+        }
         const groupedWord = (lcSentence && typeof japaneseEngine.getWordAtOffset === 'function')
           ? (japaneseEngine.getWordAtOffset(lcSentence, lcOffset, scanExtend) || rawLcWord)
           : rawLcWord;
@@ -2212,15 +2250,6 @@
     }
     if (offset < 0) offset = 0;
 
-    const extractContextSentence = (fullTextStr, targetWord) => {
-      if (!fullTextStr) return '';
-      const sentences = fullTextStr.split(/(?<=[。！？\n])/);
-      for (const s of sentences) {
-        if (s.includes(targetWord)) return s.trim();
-      }
-      return fullTextStr.trim().slice(0, 160);
-    };
-
     // Fast-path: con trỏ vẫn nằm trong cùng từ ở đúng node & khoảng ký tự đã phân tích
     if (
       textNode === lastHoverSpan.node &&
@@ -2236,35 +2265,24 @@
       return;
     }
 
+    // Prime only the small window around the pointer, then re-evaluate
+    // boundaries with the compound readings from the packaged dictionary.
+    if (typeof offlineJapanese !== 'undefined' && isJapaneseText(text[offset])) {
+      await offlineJapanese.prepare(text.slice(Math.max(0, offset - 12), offset + 24), signal);
+      if (signal.aborted || !textNode.isConnected || textNode.nodeValue !== text ||
+          isPinned || isMouseOverTooltip || !settings.enabled) return;
+    }
     // Tách từ tiếng Nhật tại offset
     const word = japaneseEngine.getWordAtOffset(text, offset, scanExtend);
 
     if (word) {
-      let wordIndex = text.indexOf(word, Math.max(0, offset - word.length));
+      let wordIndex = text.indexOf(word, Math.max(0, offset - word.length + 1));
       if (wordIndex === -1) {
         wordIndex = text.indexOf(word);
       }
 
       const spanStart = wordIndex !== -1 ? wordIndex : Math.max(0, offset);
       const spanEnd = spanStart + word.length;
-      const isSameNodeSpan = (textNode === lastHoverSpan.node && spanStart === lastHoverSpan.start);
-
-      if (word === currentWord) {
-        cancelHideSchedule();
-        lastHoverSpan = { node: textNode, start: spanStart, end: spanEnd, word };
-        if (!isSameNodeSpan) {
-          currentContextSentence = extractContextSentence(text, word);
-          if (wordIndex !== -1) {
-            try {
-              wordRange = document.createRange();
-              wordRange.setStart(textNode, wordIndex);
-              wordRange.setEnd(textNode, wordIndex + word.length);
-              updateVisualHighlight(wordRange, clientX, clientY);
-            } catch (_) {}
-          }
-        }
-        return;
-      }
 
       try {
         if (wordIndex !== -1) {
@@ -2301,7 +2319,9 @@
       }
 
       // Trích xuất câu ngữ cảnh (chỉ tách khi thực sự cần hiển thị từ mới)
-      currentContextSentence = extractContextSentence(text, word);
+      const before = text.slice(Math.max(0, spanStart - 160), spanStart).split(/[。！？\n]/).at(-1);
+      const after = text.slice(spanEnd, spanEnd + 160).split(/(?<=[。！？\n])/)[0];
+      currentContextSentence = (before + word + after).trim();
       lastHoverSpan = { node: textNode, start: spanStart, end: spanEnd, word };
 
       if (activeAbortController) {
@@ -2333,7 +2353,7 @@
 
       let analyzed = null;
       try {
-        analyzed = japaneseEngine.analyze(word, text, offset);
+        analyzed = japaneseEngine.analyze(word, text, spanStart);
       } catch (err) {
         console.warn('[JP Hover] Error analyzing word:', err);
       }
@@ -4128,6 +4148,17 @@
 }
 
 /* Hiệu ứng quét sáng từng từ bên trong Box Highlight (Karaoke style) */
+#jp-sentence-word {
+  padding: 6px 12px;
+  color: #7dd3fc;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.jp-reading-word:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .jp-reading-word {
   display: inline;
   border-radius: 3px;

@@ -213,8 +213,40 @@ async function main() {
     await page.locator('.jp-qs-card[data-word="北海道"]').waitFor();
     assert.equal(await page.locator('.jp-qs-vocab').first().textContent(), '北海道');
     await input.fill('');
+    await page.locator('.jp-qs-mode-btn[data-mode="offline"]').click();
+    await ctx.setOffline(true);
+    await read(searchWorld, 'window.sent = []');
+    for (const query of ['冷蔵庫', 'れいぞうこ', 'レイゾウコ', 'reizouko', 'tủ lạnh', 'tu lanh']) {
+      await input.fill(query);
+      await page.locator('.jp-qs-card[data-word="冷蔵庫"]').waitFor();
+      assert.equal(await page.locator('.jp-qs-vocab').first().textContent(), '冷蔵庫', query);
+      assert.match(await page.locator('.jp-qs-card[data-word="冷蔵庫"]').innerText(), /Tủ lạnh/);
+      assert.equal(await page.locator('#jp-qs-btn-search-online').count(), 0);
+    }
+    await input.fill('北海道は大阪より涼しいです');
+    await hero.waitFor();
+    assert.equal(await hero.textContent(), 'Hokkaido mát hơn Osaka.');
+    await input.fill('喫茶店で弁護士に会いました。');
+    await page.locator('.jp-qs-card[data-word="弁護士"]').waitFor();
+    await page.locator('.jp-qs-card[data-word="喫茶店"]').waitFor();
+    await input.fill('申し込みました');
+    await page.locator('.jp-qs-card[data-word="申し込みました"]').waitFor();
+    assert.match(await page.locator('.jp-qs-type-badge').first().textContent(), /申し込む/);
+    assert.deepEqual(await read(searchWorld, 'window.sent'), []);
+    console.log('Passed offline Japanese, kana, romaji, Vietnamese and compound lookup with no Google requests.');
+    await input.fill('');
     assert.equal(await page.locator('.jp-qs-card').count(), 0);
     await press('Escape');
+    await input.waitFor({ state: 'hidden' });
+    await page.evaluate(() => {
+      const text = document.createElement('span');
+      text.textContent = '銀行口座';
+      text.style.cssText = 'position:fixed;left:50px;top:100px;font-size:30px;';
+      text.id = 'jp-offline-word';
+      document.body.appendChild(text);
+    });
+    await page.locator('#jp-offline-word').hover();
+    await page.locator('#jp-meaning-text').filter({hasText:'Tài khoản ngân hàng'}).waitFor();
     console.log('Passed stale responses, complete sentence, spelling suggestion, token order, inflection and kana search.');
   } finally {
     await ctx.close();

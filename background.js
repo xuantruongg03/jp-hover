@@ -4,6 +4,8 @@
 try {
   importScripts('constant.js');
 } catch (e) {}
+if (typeof importScripts === 'function') importScripts('utils/lexicon.js');
+const lookupOffline = globalThis.JpLexicon?.createReader();
 
 const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFAULT_SETTINGS)
   ? JPConstants.DEFAULT_SETTINGS
@@ -140,7 +142,7 @@ async function ensureOffscreenDocument() {
     await chrome.offscreen.createDocument({
       url: 'offscreen/offscreen.html',
       reasons: ['USER_MEDIA', 'WORKERS'],
-      justification: 'Thu âm âm thanh tab video để nhận diện phụ đề song ngữ Nhật-Việt qua Whisper cục bộ.'
+      justification: 'Dịch văn bản bằng gói Chrome trên máy và chạy Whisper khi người dùng bật phụ đề âm thanh.'
     });
   } catch (err) {
     if (!err || !/single offscreen/i.test(String(err.message || ''))) {
@@ -622,6 +624,18 @@ async function translateLiveCaptionText(text, sourceLang, targetLang, config = {
 // Lắng nghe yêu cầu từ Content Scripts & Popups
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.target === 'offscreen') return false;
+  if (msg.action === 'LOOKUP_JAVI' && lookupOffline && Array.isArray(msg.keys)) {
+    const keys = msg.keys.slice(0, 1200).filter(k => typeof k === 'string' && k.length <= 72);
+    lookupOffline(keys).then(sendResponse, () => sendResponse(null));
+    return true;
+  }
+  if (msg.action === 'TRANSLATE_LOCAL_SENTENCE' && typeof msg.text === 'string' &&
+      msg.text.length <= 4000 && ['ja-vi', 'vi-ja'].includes(msg.direction)) {
+    ensureOffscreenDocument().then(() => chrome.runtime.sendMessage({
+      target: 'offscreen', action: 'OFFSCREEN_LOCAL_SENTENCE', text: msg.text, direction: msg.direction
+    })).then(sendResponse, () => sendResponse(null));
+    return true;
+  }
   // 1. Mở trang Flashcards & Sổ tay toàn màn hình
   if (msg.action === 'OPEN_FLASHCARDS') {
     chrome.tabs.create({ url: chrome.runtime.getURL('flashcards.html') });

@@ -48,7 +48,7 @@ ZYNO Nihon transforms the entire internet into your personal Japanese immersion 
 ============================================================
 
 1. ⚡ ZERO-LATENCY FURIGANA & INSTANT LOOKUP
-Hover over any Japanese text across the web to immediately inspect Furigana (Hiragana or Katakana), Romaji, Pitch Accents, and definitions. Powered by a high-speed offline dictionary engine, ZYNO Nihon responds in under 5 milliseconds with no external server delays.
+Hover over Japanese words to see readings, romaji, pitch accents when available and Vietnamese definitions. The offline pack combines Bunchaway’s Japanese–Vietnamese dictionary (https://github.com/bunchaway/tu-dien-nhat-viet) with readings and grammatical data from JMdict, © James William Breen and the Electronic Dictionary Research and Development Group (https://www.edrdg.org/edrdg/licence.html). The adapted data is licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
 
 2. ✍️ ANIMATED KANJI STROKE ORDER VISUALIZER
 Deconstruct complex Kanji into radicals, stroke counts, and animated vector drawing sequences. Master correct stroke orders and reinforce muscle memory effortlessly right within the hover card.
@@ -80,7 +80,7 @@ Need help with dense reading comprehension (Dokkai) or tricky JLPT grammar nuanc
 Unlike bloated tools loaded with invasive trackers and paywalls:
 - 100% Free Forever: Every single feature is unlocked out of the box. No "Pro" subscriptions.
 - Zero Ads & Zero Bloat: Clean, quiet dark-glassmorphism interface that respects your attention.
-- Local-First Architecture: Your saved words, study stats, and dictionary queries remain strictly on your local computer.
+- Select Offline in Alt+S to look up words locally. Full sentence translation can use an installed Chrome language pack. Online fallback and AI features can send the text you look up to the selected translation service.
 - Safe & Lightweight: Manifest V3 compliant, memory-efficient, and optimized for battery life.
 
 ============================================================

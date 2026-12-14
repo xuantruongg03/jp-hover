@@ -5658,6 +5658,7 @@ function findDictionaryEntry(text) {
     const kanjiKey = READING_TO_WORDS_MAP.get(text)[0];
     return { ...findDictionaryEntry(kanjiKey), isKanaMatch: true };
   }
+  if (typeof offlineJapanese !== 'undefined') return offlineJapanese.entry(text);
   return null;
 }
 
