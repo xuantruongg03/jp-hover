@@ -58,7 +58,7 @@ class AudioTranscriptScan {
       if (this.done) return;
       if (!this.rows.length) return this.cancel('Không nhận diện được lời thoại. Đang nghe trực tiếp.');
       this.done = true;
-      this.timeline.endScan({ start: this.start, end: this.end, rows: this.rows });
+      this.timeline.endScan({ start: this.start, end: this.end, rows: this.rows, automatic: this.automatic });
     } catch (error) {
       if (!this.done) this.cancel('Đã chuyển về nghe trực tiếp. ' + error.message);
     }
@@ -173,6 +173,6 @@ class AudioTranscriptScan {
     this.wake?.();
     this.frames.length = 0;
     this.timeline.endScan(null);
-    if (message && this.timeline.overlay.isActive) this.timeline.overlay.showError(message);
+    if (message && !this.automatic && this.timeline.overlay.isActive) this.timeline.overlay.showError(message);
   }
 }

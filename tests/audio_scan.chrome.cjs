@@ -1,5 +1,5 @@
-// Real Chrome player, offline audio decoding and extension messaging. Only model outputs
-// and the original tab-capture input are stubbed. No external media.
+// Real Chrome playback, audio decoding and extension messaging. Stub the model
+// outputs, tab capture and (with --youtube) the buffered packet. No external media.
 const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 (async () => {
@@ -17,6 +17,8 @@ const assert = require('node:assert/strict');
       window.ctx = new AudioContext();
       navigator.mediaDevices.getUserMedia = async () => ctx.createMediaStreamDestination().stream;
       window.tones = [];
+      window.pendingTranslation = new Promise(resolve => { window.finishDownload = resolve; });
+      BrowserCaption.prototype.prepareTranslation = async () => {};
       BrowserCaption.prototype.load = async () => {};
       BrowserCaption.prototype.transcribe = async pcm => {
         await new Promise(resolve => setTimeout(resolve, 200));
@@ -28,15 +30,20 @@ const assert = require('node:assert/strict');
         tones.push(changes * 16000 / sound);
         return { text: '音声' + tones.length, language: 'ja' };
       };
-      BrowserCaption.prototype.translate = async text => ({ translatedText: 'vi ' + text });
+      BrowserCaption.prototype.translate = async text => {
+        await pendingTranslation;
+        return { translatedText: 'vi ' + text };
+      };
     });
     const p = await ctx.newPage();
     p.setDefaultTimeout(12000);
     p.on('pageerror', err => console.log(err.message));
-    await p.route('http://localhost/watch', route => route.fulfill({contentType: 'text/html',
+    const automatic = process.argv.includes('--youtube');
+    const url = automatic ? 'https://www.youtube.com/watch?v=fixture' : 'http://localhost/watch';
+    await p.route(url, route => route.fulfill({contentType: 'text/html',
       body: '<div id="movie_player"><video style="width:960px;height:540px"></video></div>' }));
-    await p.goto('http://localhost/watch');
-    await p.evaluate(async () => {
+    await p.goto(url);
+    await p.evaluate(async automatic => {
       const buffer = new ArrayBuffer(44 + 48000 * 8);
       const view = new DataView(buffer);
       for (const [offset, text] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']]) {
@@ -50,21 +57,26 @@ const assert = require('node:assert/strict');
         view.setUint8(n, Math.round(128 + Math.sin(time * 2 * Math.PI * tone) * 90));
       }
       const v = window.video = document.querySelector('video');
+      if (automatic) v.addEventListener('zyno:read-audio', () => {
+        v.dispatchEvent(new CustomEvent('zyno:audio-packet', {
+          detail: { start: 0, header: buffer.slice(0, 44), bytes: buffer.slice(44) }
+        }));
+      });
       v.src = URL.createObjectURL(new Blob([buffer], {type:'audio/wav'}));
       await new Promise(r => v.oncanplay = r);
       v.playbackRate = 1.25;
       v.currentTime = 1;
       await new Promise(r => v.onseeked = r);
-    });
-    await sw.evaluate(async () => {
+    }, automatic);
+    await sw.evaluate(async automatic => {
       const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
-      const config = { whisperPreset:'browser', whisperUseTimeline:false, whisperShowTranslation:true,
+      const config = { whisperPreset:'browser', whisperUseTimeline:automatic, whisperShowTranslation:true,
         whisperBrowserTranslation:'local', whisperDirection:'ja-vi', whisperShowFurigana:false };
       const response = await chrome.runtime.sendMessage({ action:'OFFSCREEN_START_CAPTURE', target:'offscreen', config });
       if (!response.success) throw Error(response.error);
       Object.assign(liveCaptionState, { active:true, tabId:tab.id, startedAt:Date.now(), config });
       broadcastLiveCaptionState();
-    });
+    }, automatic);
     const scan = p.locator('#jp-lc-scan-btn');
     const state = () => p.evaluate(() => [video.currentTime, video.playbackRate, video.muted, video.paused, video.preservesPitch]);
     await p.evaluate(async () => {
@@ -75,9 +87,13 @@ const assert = require('node:assert/strict');
       }
     });
     const before = await state();
-    await scan.click();
+    if (!automatic) await scan.click();
     try {
       await p.getByText('Xóa bản quét', {exact:true}).waitFor();
+      assert.equal(await doc.evaluate(() => tones.length), 2);
+      assert.equal(await p.locator('#jp-lc-primary').textContent(), '音声1');
+      assert.equal(await p.locator('#jp-lc-secondary').isVisible(), false);
+      await doc.evaluate(() => finishDownload());
       await p.getByText('vi 音声1', {exact:true}).waitFor();
     } catch (err) {
       console.log(await state(), await p.locator('#jp-lc-card').innerText(), await doc.evaluate(() => tones));

@@ -794,7 +794,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       state.lastDelivered = state.segmentSeq;
       state.lastError = '';
       chrome.runtime.sendMessage({
-        target: 'offscreen', action: 'OFFSCREEN_TIMELINE', active: state.timeline
+        target: 'offscreen', action: 'OFFSCREEN_TIMELINE', active: state.timeline, scanning: state.scanning
       }).then(sendResponse, () => sendResponse({ success: false }));
       return true;
     }

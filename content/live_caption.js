@@ -236,6 +236,7 @@
                 <span class="jp-lc-placeholder">🎧 Phát video khi Whisper sẵn sàng. Rê chuột vào từ tiếng Nhật để học từ vựng.</span>
               </div>
               <div class="jp-lc-row-actions" id="jp-lc-row-actions" hidden>
+                <button type="button" class="jp-lc-act-btn" id="jp-lc-replay-btn" title="Nghe lại từ đầu câu bằng giọng gốc trong video" hidden>↺ Nghe lại</button>
                 <button type="button" class="jp-lc-act-btn" id="jp-lc-speak-btn" title="Nghe phát âm câu tiếng Nhật">🔊</button>
                 <button type="button" class="jp-lc-act-btn" id="jp-lc-study-btn" title="Phân tích ngữ pháp JLPT & học câu">📖 Học câu</button>
                 <button type="button" class="jp-lc-act-btn" id="jp-lc-copy-btn" title="Sao chép câu song ngữ">📋</button>
@@ -358,6 +359,10 @@
         }
       });
 
+      s.getElementById('jp-lc-replay-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        if (e.isTrusted) this.replaySentence(this.currentSegment);
+      });
       s.getElementById('jp-lc-speak-btn').addEventListener('click', (e) => {
         e.stopPropagation();
         if (!this.currentSegment) return;
@@ -493,7 +498,7 @@
         ? 'Bỏ bản chép lời đã tạo và trở lại chế độ tự động'
         : 'Đọc âm thanh đã nạp sẵn trong lúc xem, tối đa 60 phút. Video vẫn phát bình thường.';
       for (const button of this.shadow.querySelectorAll('.jp-lc-dir-btn, #jp-lc-trans-btn, #jp-lc-pause-btn')) {
-        button.disabled = scanning;
+        button.disabled = scanning && !this.timeline.scanner.automatic;
       }
       pauseBtn.textContent = this.isPaused ? '▶' : '⏸';
       pauseBtn.classList.toggle('active', this.isPaused);
@@ -526,13 +531,13 @@
       });
     }
 
-    analyzeWordForRuby(word) {
+    analyzeWordForRuby(word, sentence, offset) {
       if (!word || !this.hasKanji(word)) return '';
       const eng = (typeof window !== 'undefined' && window.japaneseEngine)
         || (typeof japaneseEngine !== 'undefined' ? japaneseEngine : null);
       if (!eng || typeof eng.analyze !== 'function') return '';
       try {
-        const res = eng.analyze(word, word, 0);
+        const res = eng.analyze(word, sentence, offset);
         if (res && res.reading && res.reading !== word && !this.hasKanji(res.reading)) {
           return res.reading;
         }
@@ -573,7 +578,7 @@
         if (!this.hasJapanese(seg)) {
           return `<span class="jp-lc-punct">${this.escapeHtml(seg)}</span>`;
         }
-        const reading = showFuri ? this.analyzeWordForRuby(seg) : '';
+        const reading = showFuri ? this.analyzeWordForRuby(seg, clean, tok.start) : '';
         const escapedWord = this.escapeHtml(seg);
         const offsetAttr = typeof tok.start === 'number' ? ` data-jp-offset="${tok.start}"` : '';
         if (reading) {
@@ -593,11 +598,26 @@
     }
 
     rememberSegment(segment) {
+      if (segment.mediaKey && this.history[0]?.mediaKey === segment.mediaKey &&
+          this.history[0].start === segment.start) {
+        this.history[0] = segment;
+        if (this.showHistory) this.renderHistoryList();
+        return;
+      }
       const duplicate = this.history[0]?.sourceText === segment.sourceText &&
         Date.now() - this.history[0].capturedAt < 2500;
       if (duplicate) return;
       this.history.unshift(segment);
       if (this.history.length > this.maxHistory) this.history.pop();
+      if (this.showHistory) this.renderHistoryList();
+    }
+
+    updateHistoryTranslation(segment, result) {
+      if (!this.history.includes(segment)) return;
+      segment.translatedText = result.translatedText;
+      segment.translationProvider = result.provider;
+      if (segment.direction === 'ja-vi') segment.vietnameseText = result.translatedText;
+      else segment.japaneseText = result.translatedText;
       if (this.showHistory) this.renderHistoryList();
     }
 
@@ -611,6 +631,7 @@
 
       const rowActions = this.shadow.getElementById('jp-lc-row-actions');
       if (rowActions) rowActions.hidden = false;
+      this.shadow.getElementById('jp-lc-replay-btn').hidden = !this.canReplay(segment);
 
       const isViToJa = segment.direction === 'vi-ja';
       const showTrans = this.config.whisperShowTranslation !== false;
@@ -655,6 +676,21 @@
       }
     }
 
+    canReplay(segment) {
+      const video = this.timeline.video;
+      return Number.isFinite(segment?.start) && segment.mediaKey === this.timeline.scanKey &&
+        video?.isConnected && Number.isFinite(video.duration) && video.seekable.length > 0;
+    }
+
+    replaySentence(segment) {
+      if (!this.canReplay(segment)) return;
+      const video = this.timeline.video;
+      this.wasPausedByHover = false;
+      this.hoveredVideo = null;
+      video.currentTime = segment.start;
+      if (video.paused) video.play().catch(() => {});
+    }
+
     renderHistoryList() {
       if (!this.historyListEl) return;
       const countEl = this.shadow.getElementById('jp-lc-history-count');
@@ -674,6 +710,7 @@
             <div class="jp-lc-history-main">${mainHtml}</div>
             ${vi && vi !== jp ? `<div class="jp-lc-history-sub">${this.escapeHtml(vi)}</div>` : ''}
             <div class="jp-lc-history-item-actions">
+              ${this.canReplay(item) ? `<button type="button" class="jp-lc-mini-btn btn-h-replay" data-idx="${idx}">↺ Nghe lại</button>` : ''}
               ${jp ? `<button type="button" class="jp-lc-mini-btn btn-h-speak" data-idx="${idx}" title="Nghe lại">🔊</button>` : ''}
               <button type="button" class="jp-lc-mini-btn btn-h-study" data-idx="${idx}" title="Học câu & Ngữ pháp JLPT">📖</button>
             </div>
@@ -681,6 +718,12 @@
         `;
       }).join('');
 
+      this.historyListEl.querySelectorAll('.btn-h-replay').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          if (e.isTrusted) this.replaySentence(this.history[Number(btn.dataset.idx)]);
+        });
+      });
       this.historyListEl.querySelectorAll('.btn-h-speak').forEach(btn => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();

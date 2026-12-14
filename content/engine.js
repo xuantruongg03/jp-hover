@@ -790,8 +790,7 @@ class JapaneseEngine {
         20: 'はつか', 24: 'にじゅうよっか'
       };
       if (numVal === 1) {
-        const isDuration = /^[間中で]|^[0-9０-９一二三四五六七八九十]+(回|度|杯|個)|^あたり|^おき/.test(contextAfter) || /(丸|この|その|あと|もう)$/.test(contextBefore);
-        const isMonthDate = /(月|がつき|毎月|今月|来月)$/.test(contextBefore) || /^(の朝|の夜|の午前|の午後|から)/.test(contextAfter);
+        const { isDuration, isMonthDate } = this.dayContext(contextBefore, contextAfter);
 
         if (isDuration) {
           reading = 'いちにち';
@@ -1019,9 +1018,27 @@ class JapaneseEngine {
   /**
    * Phân tích và giải quyết cách đọc & phát âm chuẩn theo ngữ cảnh câu (Contextual Heteronyms & Pronunciation)
    */
+  dayContext(before, after) {
+    const isMonthDate = /(月|がつ)$/.test(before) || /^(の朝|の夜|の午前|の午後|から)/.test(after);
+    const isDuration = !isMonthDate && (/^(間|中|で(?!す|した)|あたり|おき|に?[0-9０-９一二三四五六七八九十]+(回|度|杯|個|時間))/.test(after)
+      || /(丸|この|その|あと|もう)$/.test(before));
+    return { isDuration, isMonthDate };
+  }
+
   resolveContextualPronunciation(cleanWord, fullText = '', offset = 0, dictEntry = null) {
     const contextBefore = fullText ? fullText.slice(0, offset).trim() : '';
     const contextAfter = fullText ? fullText.slice(offset + cleanWord.length).trim() : '';
+    if (cleanWord === 'より' && this.analyzeComparison(fullText)) {
+      return { reading: 'より', speechText: 'より', preferMeaning: true,
+        meaning: 'So với, hơn. Từ đứng trước より là mốc so sánh.' };
+    }
+    if (cleanWord === 'はし') {
+      const sense = /^(を|で)(渡|わた|通)/.test(contextAfter) ? '橋'
+        : /^(で(食|たべ|つま)|を(使|つか|持|もつ))/.test(contextAfter) ? '箸'
+        : /(?:道|机|テーブル)の$/.test(contextBefore) ? '端' : null;
+      if (sense) return { reading: 'はし', speechText: sense, preferMeaning: true,
+        meaning: sense + ' · ' + lookupJapaneseWord(sense).meaning, baseWord: sense };
+    }
 
     // 1. Chữ 何 (なに vs なん) và các cụm từ phổ biến
     if (cleanWord === '何です') {
@@ -1062,7 +1079,11 @@ class JapaneseEngine {
       };
     }
     if (cleanWord === '何') {
-      if (/^(で|だ|です|と|の|に|様|よう|気|故)/.test(contextAfter) || /^[人時分日月年歳才回本枚冊台匹個番円階度着杯足軒曜日]/.test(contextAfter)) {
+      if (/^に/.test(contextAfter)) {
+        return { reading: 'なに', romaji: 'nani', speechText: 'なに',
+          pronunciationNote: 'Trong 何にしますか, 何 đứng trước trợ từ に nên đọc là なに.' };
+      }
+      if (/^(で|だ|です|と|の|様|よう|気|故)/.test(contextAfter) || /^[人時分日月年歳才回本枚冊台匹個番円階度着杯足軒曜日]/.test(contextAfter)) {
         return {
           reading: 'なん',
           romaji: 'nan',
@@ -1127,6 +1148,11 @@ class JapaneseEngine {
 
     // 5. Chữ 方 (かた vs ほう vs がた)
     if (cleanWord === '方') {
+      if (/(この|その|あの|どの)$/.test(contextBefore) && /^[はがをに]/.test(contextAfter)) {
+        return { reading: 'かた', romaji: 'kata', speechText: 'かた', preferMeaning: true,
+          meaning: 'Vị này, vị ấy (cách gọi người lịch sự)',
+          pronunciationNote: 'Khi この方 hoặc あの方 chỉ một người, 方 đọc là かた.' };
+      }
       if (/[いきしちにひみりえけせてねへめれ]/.test(contextBefore.slice(-1))) {
         return {
           reading: 'かた',
@@ -1244,10 +1270,19 @@ class JapaneseEngine {
       }
     }
 
+    if (cleanWord === '中' && /[一1１]日$/.test(contextBefore)) {
+      return { reading: 'じゅう', speechText: 'じゅう', preferMeaning: true,
+        meaning: 'Suốt, trong cả khoảng thời gian', pronunciationNote: '一日中 đọc là いちにちじゅう, nghĩa là suốt cả ngày.' };
+    }
+    if (cleanWord === '人気' && (/^の(?:ない|無い|少ない)(?:道|通り|場所|公園|路地|駅|森)/.test(contextAfter)
+        || /^(?:が|を)(?:感じ|消え|察し)/.test(contextAfter))) {
+      return { reading: 'ひとけ', speechText: 'ひとけ', romaji: 'hitoke', preferMeaning: true,
+        meaning: 'Dấu hiệu có người, bóng người',
+        pronunciationNote: '人気 ở đây chỉ sự hiện diện của con người (ひとけ). Khi chỉ sự nổi tiếng, từ này đọc là にんき.' };
+    }
     // 10. Chữ 一日 / 1日 (ついたち vs いちにち)
-    if (cleanWord === '一日' || cleanWord === '1日') {
-      const isDuration = /^[間中で]|^[0-9０-９一二三四五六七八九十]+(回|度|杯|個)|^あたり|^おき/.test(contextAfter) || /(丸|この|その|あと|もう)$/.test(contextBefore);
-      const isMonthDate = /(月|がつき|毎月|今月|来月)$/.test(contextBefore) || /^(の朝|の夜|の午前|の午後|から)/.test(contextAfter);
+    if (/^[一1１]日$/.test(cleanWord)) {
+      const { isDuration, isMonthDate } = this.dayContext(contextBefore, contextAfter);
 
       if (isDuration) {
         return {
@@ -1256,6 +1291,7 @@ class JapaneseEngine {
           speechText: 'いちにち',
           type: 'Số từ N5',
           meaning: 'Khoảng thời gian 1 ngày / Một ngày',
+          preferMeaning: true,
           pronunciationNote: '💡 [一日]: Khoảng thời gian một ngày (đo lường, tần suất) đọc chuẩn là [いちにち] (ichinichi).'
         };
       } else if (isMonthDate) {
@@ -1265,6 +1301,7 @@ class JapaneseEngine {
           speechText: 'ついたち',
           type: 'Số từ N5',
           meaning: 'Ngày mùng 1 đầu tháng',
+          preferMeaning: true,
           pronunciationNote: '💡 [一日]: Ngày mùng 1 trong tháng đọc chuẩn là [ついたち] (tsuitachi).'
         };
       } else {
@@ -1364,7 +1401,7 @@ class JapaneseEngine {
       type = dictEntry.type || '';
       pitch = dictEntry.pitch;
       grammarForm = dictEntry.grammarForm || 'Nguyên mẫu (辞書形)';
-      grammarTags = dictEntry.grammarTags || [];
+      grammarTags = [...(dictEntry.grammarTags || [])];
       if (dictEntry.speechText) speechText = dictEntry.speechText;
 
       // Nếu từ đồng thời gắn với mẫu ngữ pháp (ví dụ: 飲みやすい có ngữ pháp 〜やすい)
@@ -1526,7 +1563,7 @@ class JapaneseEngine {
       if (contextual.speechText) speechText = contextual.speechText;
       if (contextual.pronunciationNote) pronunciationNote = contextual.pronunciationNote;
       if (contextual.type && (!type || type === 'Kana' || type === 'Kanji' || type === 'Danh từ N5')) type = contextual.type;
-      if (contextual.meaning && !dictEntry) meaning = contextual.meaning;
+      if (contextual.meaning && (!dictEntry || contextual.preferMeaning)) meaning = contextual.meaning;
     }
 
     // Đảm bảo speechText luôn có giá trị phát âm chuẩn cho TTS
@@ -1563,6 +1600,7 @@ class JapaneseEngine {
 
     return {
       word: clean,
+      baseWord: contextual?.baseWord || dictEntry?.baseWord || clean,
       reading: reading || clean,
       speechText: speechText,
       pronunciationNote: pronunciationNote,
@@ -1645,8 +1683,10 @@ class JapaneseEngine {
 
     const blacklist = new Set(['にほん', 'にほんご', 'さんぽ', 'じぶん', 'きぶん', 'いっしょ', 'たいへん']);
 
-    cleaned = cleaned.replace(numRegex, (match, numPart, counterPart) => {
+    cleaned = cleaned.replace(numRegex, (match, numPart, counterPart, offset) => {
       if (blacklist.has(match)) return match;
+      // A fragment like せん in せんたく or じゅう in じゅうぶん is not a number.
+      if (!counterPart && (/[ぁ-ん]/.test(cleaned[offset - 1]) || /[ぁ-ん]/.test(cleaned[offset + match.length]))) return match;
       const val = parseHiraNum(numPart);
       if (val !== null && val > 0) {
         if (!counterPart && val < 10) return match;
@@ -1676,7 +1716,7 @@ class JapaneseEngine {
    * Tự động dự phòng gọi fetch trực tiếp nếu background proxy không phản hồi
    */
   async callGoogleTranslateAPI(text, sl = 'ja', tl = 'vi', signal = null) {
-    if (!text || typeof text !== 'string') return null;
+    if (!text || typeof text !== 'string' || signal?.aborted) return null;
     const clean = text.trim();
     if (!clean) return null;
 
@@ -1695,6 +1735,7 @@ class JapaneseEngine {
             }
           );
         });
+        if (signal?.aborted) return null;
         if (bgRes) return bgRes;
       } catch (_) {}
     }
@@ -1907,12 +1948,66 @@ class JapaneseEngine {
     return null;
   }
 
-  /**
-   * Dịch câu hoàn chỉnh sử dụng API bên ngoài (Google Translate API hoặc AI Engine đa nền tảng)
-   * Tự động nhận diện hướng dịch Việt ➔ Nhật hoặc Nhật ➔ Việt
-   * @param {string} text - Câu tiếng Nhật hoặc tiếng Việt cần dịch
-   * @param {object} [options] - Tuỳ chọn { engine: 'google' | 'ai' | 'gemini', apiKey: string, direction: 'auto' | 'ja-vi' | 'vi-ja' }
-   */
+  // A different place spelling can also be a real surname. Offer the
+  // alternative only in a geographic comparison and never edit the input.
+  suggestPlaceSpelling(text) {
+    if (!text.includes('より') || text.length > 96) return null;
+    const alternatives = { 尾坂: '大阪', 大坂: '大阪', 北海度: '北海道', 東亰: '東京' };
+    for (const [typed, word] of Object.entries(alternatives)) {
+      if (!text.includes(typed) || findDictionaryEntry(typed)) continue;
+      const corrected = text.replace(typed, word);
+      const comparison = this.analyzeComparison(corrected);
+      if (!comparison?.places) continue;
+      const place = findDictionaryEntry(word).item;
+      return { word, text: corrected, name: place.m, reading: place.r, meaning: comparison.meaning };
+    }
+    return null;
+  }
+
+  // Only translate complete affirmative comparisons with a known predicate.
+  // Negation, questions, time ranges and other uses of より go to the provider.
+  analyzeComparison(text) {
+    if (!text?.includes('より') || text.length > 96 || typeof findDictionaryEntry !== 'function') return null;
+    const clause = text.trim().replace(/\s+/g, '').replace(/[。！!]$/, '');
+    const forward = clause.match(/^(.+?)(?:は|の(?:ほう|方)が)(.+?)よりも?(.+)$/);
+    const reverse = clause.match(/^(.+?)よりも?、?(.+?)の(?:ほう|方)が(.+)$/);
+    if (!forward && !reverse) return null;
+    const [, a, b, ending] = forward || reverse;
+    const left = forward ? a : b, right = forward ? b : a;
+    const [, modifier, predicate] = ending.replace(/です$/, '').match(/^(ずっと|少し|すこし|もっと)?(.*)$/);
+    const adj = findDictionaryEntry(predicate);
+    if (!adj || adj.item.isCustomOverride) return null;
+    const sense = {
+      涼しい: 'mát', 暑い: 'nóng', 寒い: 'lạnh', 暖かい: 'ấm', 温かい: 'ấm', 冷たい: 'lạnh', 熱い: 'nóng',
+      大きい: 'lớn', 小さい: 'nhỏ', 低い: 'thấp', 多い: 'nhiều', 少ない: 'ít', 近い: 'gần', 遠い: 'xa',
+      長い: 'dài', 短い: 'ngắn', 速い: 'nhanh', 早い: 'sớm', 重い: 'nặng', 軽い: 'nhẹ', 安い: 'rẻ',
+      おいしい: 'ngon', 美味しい: 'ngon', 面白い: 'thú vị', 難しい: 'khó', 易しい: 'dễ', 簡単: 'đơn giản',
+      便利: 'tiện lợi', 静か: 'yên tĩnh', 忙しい: 'bận', 楽しい: 'vui', 新しい: 'mới', 古い: 'cũ', 快適: 'dễ chịu'
+    }[adj.baseWord];
+    if (!sense) return null;
+    const noun = word => {
+      const entry = findDictionaryEntry(word);
+      if (!entry || !/^(n|pn|n-place)$/.test(entry.item.pos)) return null;
+      const label = entry.item.m.split(/[,(/]/)[0].trim();
+      if (!label) return null;
+      const proper = entry.item.pos === 'n-place' || ['日本', 'ベトナム'].includes(entry.baseWord);
+      return { label: proper ? label : label.toLowerCase(), proper };
+    };
+    let subject = noun(left), reference = noun(right);
+    // Keep unknown proper names verbatim instead of guessing a reading.
+    const unknownName = word => !findDictionaryEntry(word) && /^[一-龯]{2,5}$/.test(word);
+    if (subject?.proper && unknownName(right)) reference = { label: right };
+    if (reference?.proper && unknownName(left)) subject = { label: left };
+    if (!subject || !reference) return null;
+    const degree = modifier === 'ずっと' ? ' nhiều' : /^(少し|すこし)$/.test(modifier) ? ' một chút' : '';
+    const target = subject.label[0].toUpperCase() + subject.label.slice(1);
+    return { meaning: target + ' ' + sense + ' hơn ' + reference.label + degree + '.',
+      places: Boolean(subject.proper && reference.proper),
+      explanation: 'より đánh dấu mốc so sánh “' + right + '”. Đặc điểm “' + predicate + '” thuộc về “' + left + '”.',
+      provider: 'Ngữ pháp Nhật · So sánh', direction: 'ja-vi' };
+  }
+
+  // Translate the complete input. Never rewrite kana fragments as numbers.
   async translateSentence(text, options = {}) {
     if (!text || typeof text !== 'string') return null;
     const cleanText = text.trim();
@@ -1926,6 +2021,8 @@ class JapaneseEngine {
     const providerKey = (engineType === 'ai' || engineType === 'gemini')
       ? `${options.provider || 'gemini'}_${options.model || ''}`
       : 'google';
+    const comparison = !isVi && this.analyzeComparison(cleanText);
+    if (comparison && engineType === 'google' && !options.onlineOnly) return comparison;
     const cacheKey = `sent_${sl}_${tl}_${engineType}_${providerKey}_${cleanText}`;
     if (this.onlineCache.has(cacheKey)) {
       return this.onlineCache.get(cacheKey);
@@ -1964,16 +2061,18 @@ class JapaneseEngine {
 
     // 2. Mặc định / Dự phòng: Gọi API Google Translate thông qua Background Proxy (vượt CSP/CORS)
     try {
-      const queryText = this.normalizeTextForTranslation(cleanText);
-      const data = await this.callGoogleTranslateAPI(queryText, sl, tl);
+      if (options.signal?.aborted) return null;
+      const data = await this.callGoogleTranslateAPI(cleanText, sl, tl, options.signal);
+      if (options.signal?.aborted) return null;
       let translation = '';
       if (data && data[0] && Array.isArray(data[0])) {
-        const rawTrans = data[0].map(item => item[0]).filter(Boolean).join('').trim();
+        const rawTrans = data[0].map(item => item?.[0]).filter(Boolean).join(isVi ? '' : ' ').replace(/\s+/g, ' ').trim();
         translation = this.sanitizeRemoteText(rawTrans);
       }
 
+      if (comparison && !/(hơn|so với)/i.test(translation)) return comparison;
       if (translation) {
-        const result = { meaning: translation, provider: 'Google Translate API', direction: isVi ? 'vi-ja' : 'ja-vi' };
+        const result = { meaning: translation, provider: 'Google Translate', direction: isVi ? 'vi-ja' : 'ja-vi' };
         this._setOnlineCache(cacheKey, result);
         return result;
       }
@@ -1981,7 +2080,7 @@ class JapaneseEngine {
       console.error('Google Translate API error:', err);
     }
 
-    return null;
+    return comparison || null;
   }
 
   /**

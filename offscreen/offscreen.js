@@ -18,8 +18,11 @@
   let activeConfig = {};
   let browserCaption = null;
   let browserReady = false;
+  let modelStartTimer = null;
+  let modelStarted = false;
   let warmTranslation = false;
   let inferenceMs = 0;
+  let fastInferences = 0;
   let timelineActive = false;
 
   let mediaStream = null;
@@ -45,6 +48,13 @@
   let isProcessingQueue = false;
   let activeFetchController = null;
   let captureGeneration = 0;
+
+  function warmLocalTranslator() {
+    if (!browserCaption || warmTranslation || activeConfig.whisperShowTranslation === false ||
+        activeConfig.whisperBrowserTranslation === 'online') return;
+    warmTranslation = true;
+    browserCaption.prepareTranslation(activeConfig.whisperDirection);
+  }
 
   function resetVadState() {
     preRollChunks = [];
@@ -107,17 +117,16 @@
       }).catch(() => {});
     }
 
-    if (timelineActive) return;
+    if (timelineActive || (modelStartTimer !== null && !modelStarted)) return;
     const silenceThreshold = Math.max(0.003, Math.min(0.1, Number(activeConfig.whisperSilenceThreshold) || 0.012));
-    if (rms >= silenceThreshold && browserCaption && !warmTranslation &&
-        activeConfig.whisperShowTranslation !== false && activeConfig.whisperBrowserTranslation !== 'online') {
-      warmTranslation = true;
-      browserCaption.prepareTranslation(activeConfig.whisperDirection);
-    }
+    if (rms >= silenceThreshold) warmLocalTranslator();
     if (browserCaption && !browserReady) return;
     // Allow a little headroom on slower CPUs so smaller chunks do not build a backlog.
     const ceiling = Math.max(2.5, Math.min(10, Number(activeConfig.whisperMaxChunkSec) || 5));
-    const maxChunkSec = Math.min(ceiling, Math.max(2.6, inferenceMs / 850));
+    // Shorten continuous speech only after two fast passes. On a slow CPU
+    // another Whisper invocation can cost more than the saved audio time.
+    const minChunkSec = fastInferences >= 2 ? 2 : 2.6;
+    const maxChunkSec = Math.min(ceiling, Math.max(minChunkSec, inferenceMs / 850));
     const maxChunkSamples = Math.floor(TARGET_RATE * maxChunkSec);
 
     if (!isSpeaking) {
@@ -268,6 +277,8 @@
         if (!isCapturing || job.generation !== captureGeneration) continue;
         const latencyMs = Date.now() - startedAt;
         inferenceMs = inferenceMs ? inferenceMs * 0.7 + latencyMs * 0.3 : latencyMs;
+        fastInferences = browserCaption && latencyMs < 1000 && !pendingQueue.length
+          ? Math.min(2, fastInferences + 1) : 0;
 
         if (!Utils.isLikelyWhisperHallucination(parsed.text, parsed)) {
           chrome.runtime.sendMessage({
@@ -301,12 +312,29 @@
     isProcessingQueue = false;
   }
 
+  function startWhisper() {
+    if (!browserCaption || modelStarted) return;
+    const instance = browserCaption;
+    modelStarted = true;
+    instance.load().then(() => {
+      if (browserCaption === instance) browserReady = true;
+    }).catch(error => {
+      if (browserCaption !== instance) return;
+      chrome.runtime.sendMessage({
+        action: 'OFFSCREEN_CAPTURE_ERROR',
+        error: 'Không nạp được Whisper. Kiểm tra mạng và dung lượng, rồi bật lại. ' + error.message,
+        fatal: true
+      }).catch(() => {});
+    });
+  }
+
   async function startCapture(streamId, config = {}) {
     await stopCapture();
 
     activeConfig = { ...(config || {}) };
     warmTranslation = false;
     inferenceMs = 0;
+    fastInferences = 0;
     timelineActive = false;
     captureGeneration += 1;
     isCapturing = true;
@@ -397,16 +425,14 @@
           }
         });
         browserCaption = instance;
-        instance.load().then(() => {
-          if (browserCaption === instance) browserReady = true;
-        }).catch(error => {
-          if (browserCaption !== instance) return;
-          chrome.runtime.sendMessage({
-            action: 'OFFSCREEN_CAPTURE_ERROR',
-            error: 'Không nạp được Whisper. Kiểm tra mạng và dung lượng, rồi bật lại. ' + error.message,
-            fatal: true
-          }).catch(() => {});
-        });
+        // Give the page one chance to supply timed text before allocating
+        // the speech model. Scans can start it immediately.
+        if (activeConfig.whisperUseTimeline) {
+          modelStartTimer = setTimeout(() => {
+            modelStartTimer = null;
+            if (!timelineActive) startWhisper();
+          }, 250);
+        } else startWhisper();
       }
       return { success: true };
     } catch (err) {
@@ -425,6 +451,9 @@
     browserCaption?.close();
     browserCaption = null;
     browserReady = false;
+    if (modelStartTimer !== null) clearTimeout(modelStartTimer);
+    modelStartTimer = null;
+    modelStarted = false;
     isPaused = false;
     captureGeneration += 1;
     pendingQueue = [];
@@ -521,6 +550,8 @@
 
     if (msg.action === 'OFFSCREEN_TIMELINE') {
       timelineActive = Boolean(msg.active);
+      if (!timelineActive || msg.scanning) startWhisper();
+      if (timelineActive && msg.scanning) warmLocalTranslator();
       captureGeneration++;
       resetVadState();
       pendingQueue = [];

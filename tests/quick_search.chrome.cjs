@@ -161,6 +161,61 @@ async function main() {
     await press('Space');
     assert.equal(await page.evaluate(() => player.paused && toggles === 2), true);
     console.log('Passed: typing, IME, focus, Escape in normal and fullscreen playback, click, fullscreen exit and shortcut recovery.');
+    // Simulate the screenshot: a slow word lookup returns after a complete
+    // comparison was typed. The service worker can answer even after abort.
+    await page.waitForTimeout(300);
+    await press('Alt+s');
+    await input.waitFor();
+    await input.fill('');
+    await read(searchWorld, `{
+      window.sent = [];
+      window.japaneseEngine.callGoogleTranslateAPI = async text => {
+        sent.push(text);
+        if (text === '北海道は尾坂より') return new Promise(resolve => {
+          window.finishEarlier = () => resolve([[['Hokkaido đến từ Osaka']]]);
+        });
+        return [[['Hokkaido đến từ Osaka']]];
+      };
+    }`);
+    await page.locator('.jp-qs-mode-btn[data-mode="online"]').click();
+    await input.fill('北海道は尾坂より');
+    for (let i = 0; i < 40 && !await read(searchWorld, '!!window.finishEarlier'); i++) await page.waitForTimeout(50);
+    assert.equal(await read(searchWorld, '!!window.finishEarlier'), true);
+    await input.fill('北海道は尾坂より涼しいです');
+    const hero = page.locator('.jp-qs-hero-target');
+    await hero.waitFor();
+    await read(searchWorld, 'window.finishEarlier()');
+    await page.waitForTimeout(100);
+    assert.equal(await hero.textContent(), 'Hokkaido mát hơn 尾坂.');
+    if (process.env.ZYNO_SEARCH_PREVIEW) {
+      await page.locator('.jp-qs-modal').screenshot({path:process.env.ZYNO_SEARCH_PREVIEW});
+    }
+    assert.equal(await input.inputValue(), '北海道は尾坂より涼しいです');
+    assert.deepEqual(await read(searchWorld, 'window.sent'), ['北海道は尾坂より', '北海道は尾坂より涼しいです']);
+    await page.locator('.jp-qs-suggestion').click();
+    await page.locator('.jp-qs-hero-card[data-word="北海道は大阪より涼しいです"]').waitFor();
+    assert.equal(await hero.textContent(), 'Hokkaido mát hơn Osaka.');
+    assert.deepEqual(await page.locator('.jp-qs-vocab').allTextContents(), ['北海道','は','大阪','より','涼しいです']);
+    assert.match(await page.locator('.jp-qs-hero-sub').textContent(), /大阪/);
+    await page.locator('.jp-qs-mode-btn[data-mode="auto"]').click();
+    await input.fill('食べました');
+    await page.locator('.jp-qs-card[data-word="食べました"]').waitFor();
+    assert.match(await page.locator('.jp-qs-type-badge').first().textContent(), /食べる/);
+    await input.fill('オオサカ');
+    await page.locator('.jp-qs-card[data-word="大阪"]').waitFor();
+    assert.equal(await page.locator('.jp-qs-vocab').first().textContent(), '大阪');
+    await input.fill('涼');
+    await page.locator('.jp-qs-kanji-card[data-word="涼"]').waitFor();
+    assert.equal(await page.locator('.jp-qs-kanji-hv').first().textContent(), 'LƯƠNG');
+    assert.equal(await page.locator('.jp-qs-kanji-readings .tag-on').first().textContent(), 'On · リョウ');
+    assert.match(await page.locator('.jp-qs-kanji-readings .tag-kun').first().textContent(), /すず・しい/);
+    await input.fill('Bắc Hải Đạo');
+    await page.locator('.jp-qs-card[data-word="北海道"]').waitFor();
+    assert.equal(await page.locator('.jp-qs-vocab').first().textContent(), '北海道');
+    await input.fill('');
+    assert.equal(await page.locator('.jp-qs-card').count(), 0);
+    await press('Escape');
+    console.log('Passed stale responses, complete sentence, spelling suggestion, token order, inflection and kana search.');
   } finally {
     await ctx.close();
   }

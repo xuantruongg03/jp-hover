@@ -127,8 +127,18 @@ class QuickSearchPalette {
   isSentence(text) {
     if (!text || typeof text !== 'string') return false;
     const clean = text.trim();
-    if (clean.length >= 18) return true;
     if (/[。！？!?\n]/.test(clean)) return true;
+    if (clean.length >= 18) return true;
+    if (/[ぁ-ヿ一-龯]/.test(clean)) {
+      // A bare inflected word is useful as a dictionary lookup. Japanese
+      // sentences can have no spaces, final punctuation or copula.
+      const entry = typeof lookupJapaneseWord === 'function' && lookupJapaneseWord(clean);
+      if (entry && (!entry.grammarTags.length || this.currentMode !== 'online')) return false;
+      if (/(?:です|でした|ます|ました|ません|ませんでした|ください|でしょう|じゃない|ている|だった)(?:か|ね|よ|よね)?$/.test(clean)) return true;
+      if (/.(?:より|から|まで|ので|けど|のほうが|の方が).+/.test(clean)) return true;
+      if (/.[はがをへにでと].+/.test(clean) && /[ぁ-ん]$/.test(clean)) return true;
+      if (/.[はがを].*[一-龯]/.test(clean)) return true;
+    }
     const words = clean.split(/\s+/);
     if (words.length >= 4) return true;
     return false;
@@ -264,13 +274,27 @@ class QuickSearchPalette {
       });
     }
 
-    // Gõ tìm kiếm thời gian thực với Debounce
-    this.input.addEventListener('input', () => {
-      clearTimeout(this.debounceTimer);
+    // Invalidate immediately, even during the debounce window. IME previews
+    // must never replace the committed text or start a translation.
+    const scheduleSearch = event => {
+      this.cancelSearch();
+      this.resultsContainer.replaceChildren();
+      if (!this.input.value.trim()) return this.renderInitialEmptyState();
+      if (event.isComposing || this.composing) return;
       this.debounceTimer = setTimeout(() => {
+        this.debounceTimer = null;
         this.performSearch(this.input.value.trim());
       }, 150);
+    };
+    this.input.addEventListener('compositionstart', () => {
+      this.composing = true;
+      this.cancelSearch();
     });
+    this.input.addEventListener('compositionend', event => {
+      this.composing = false;
+      if (this.isOpen) scheduleSearch(event);
+    });
+    this.input.addEventListener('input', scheduleSearch);
 
     // Clicking non-interactive parts of the palette must not return focus to the player.
     shadow.addEventListener('focusout', e => {
@@ -294,6 +318,7 @@ class QuickSearchPalette {
       return;
     }
     this.currentMode = mode;
+    this.cancelSearch();
     if (this.modeBtns) {
       this.modeBtns.forEach(btn => {
         if (btn.getAttribute('data-mode') === mode) {
@@ -513,9 +538,13 @@ class QuickSearchPalette {
 
     this.lockFullscreenEscape();
     this.focusSearchInput();
+    if (this.input.value.trim() && (!this.resultsContainer.childElementCount ||
+        this.resultsContainer.querySelector('.jp-qs-loading-card'))) this.performSearch(this.input.value.trim());
   }
 
   close() {
+    this.cancelSearch();
+    this.composing = false;
     this.isOpen = false;
     this.releaseFullscreenEscape();
     if (this.container) {
@@ -528,25 +557,26 @@ class QuickSearchPalette {
     if (prevEl?.isConnected) prevEl.focus?.({ preventScroll: true });
   }
 
-  /**
-   * Thực hiện tra cứu thời gian thực
-   */
-  performSearch(query) {
-    if (!query) {
-      this.renderInitialEmptyState();
-      return;
-    }
+  cancelSearch() {
+    if (this.debounceTimer !== null) clearTimeout(this.debounceTimer);
+    this.debounceTimer = null;
+    this.activeOnlineAbort?.abort();
+    this.activeOnlineAbort = null;
+  }
 
-    const cleanQuery = query.trim();
+  beginRequest() {
+    this.cancelSearch();
+    this.activeOnlineAbort = new AbortController();
+    return this.activeOnlineAbort.signal;
+  }
+
+  performSearch(query) {
+    this.cancelSearch();
+    this.resultsContainer.scrollTop = 0;
+    const cleanQuery = (query || '').trim().normalize('NFC');
     if (!cleanQuery) {
       this.renderInitialEmptyState();
       return;
-    }
-
-    // Hủy request trực tuyến đang chạy trước đó nếu có
-    if (this.activeOnlineAbort) {
-      this.activeOnlineAbort.abort();
-      this.activeOnlineAbort = null;
     }
 
     // Chế độ dịch trực tuyến chuyên dụng
@@ -592,7 +622,8 @@ class QuickSearchPalette {
     `;
 
     if (this.isSentence(query)) {
-      this.fetchOnlineSentence(query, isVi ? 'vi-ja' : 'ja-vi');
+      if (!isVi) return this.performStandardSearch(query);
+      this.fetchOnlineSentence(query, 'vi-ja');
     } else if (isVi) {
       this.fetchOnlineReverse(query);
     } else {
@@ -624,7 +655,9 @@ class QuickSearchPalette {
 
     const isSent = this.isSentence(query);
     const task = isSent ? 'grammar' : 'explain_word';
+    const signal = this.beginRequest();
     const res = await aiService.request({ task, text: query });
+    if (signal.aborted) return;
 
     if (res && res.success && res.result) {
       const formatted = aiService.formatMarkdown(res.result);
@@ -713,6 +746,24 @@ class QuickSearchPalette {
     return null;
   }
 
+  kanjiCard(char, entry) {
+    const kanji = this.escapeHtml(char);
+    return `<div class="jp-qs-card jp-qs-kanji-card" data-word="${kanji}" title="Sao chép chữ Hán">
+      <div class="jp-qs-kanji-header">
+        <div class="jp-qs-kanji-big">${kanji}</div>
+        <div class="jp-qs-kanji-info">
+          <div class="jp-qs-kanji-hv">${this.escapeHtml(entry.hv || '')}</div>
+          <div class="jp-qs-kanji-meaning">${this.escapeHtml(entry.m || '')}</div>
+          <div class="jp-qs-kanji-readings">
+            ${entry.on && entry.on !== '—' ? `<span class="tag-on">On · ${this.escapeHtml(entry.on)}</span>` : ''}
+            ${entry.kun && entry.kun !== '—' ? `<span class="tag-kun">Kun · ${this.escapeHtml(entry.kun)}</span>` : ''}
+          </div>
+        </div>
+        ${window.__JP_OPEN_STROKE_MODAL ? `<button type="button" class="jp-qs-stroke-btn" data-kanji="${kanji}">Nét viết</button>` : ''}
+      </div>
+    </div>`;
+  }
+
   /**
    * Tra cứu ngược: Tiếng Việt ➔ Tiếng Nhật
    * Tự động nhận diện câu hoặc từ đơn. Chỉ gọi API online khi từ điển không có kết quả.
@@ -740,8 +791,13 @@ class QuickSearchPalette {
     }
 
     // Danh sách từ vựng tiếng Nhật tương ứng từ từ điển nội bộ
-    if (revData.words && revData.words.length > 0) {
-      html += `<div class="jp-qs-section-title">📚 Từ vựng tiếng Nhật tương ứng (${revData.words.length})</div>`;
+    const kanji = (revData.kanji || []).filter(item => item.score >= 90);
+    if (revData.words.length || kanji.length) {
+      if (kanji.length) {
+        html += '<div class="jp-qs-section-title">Chữ Hán theo âm Hán Việt</div>';
+        for (const item of kanji) html += this.kanjiCard(item.char, item);
+      }
+      if (revData.words.length) html += `<div class="jp-qs-section-title">📚 Từ vựng tiếng Nhật tương ứng (${revData.words.length})</div>`;
       revData.words.forEach(item => {
         const romaji = typeof toRomaji === 'function' ? toRomaji(item.r || '') : '';
         const showReading = item.r && item.r !== item.word;
@@ -800,13 +856,13 @@ class QuickSearchPalette {
    */
   async fetchOnlineReverse(query) {
     const engine = window.japaneseEngine || (typeof japaneseEngine !== 'undefined' ? japaneseEngine : null);
-    this.activeOnlineAbort = new AbortController();
-    const signal = this.activeOnlineAbort.signal;
+    const signal = this.beginRequest();
 
     try {
       let res = null;
       if (engine && engine.translateVietnameseToJapanese) {
         res = await engine.translateVietnameseToJapanese(query, signal);
+        if (signal.aborted) return;
       }
 
       // Dùng requestTranslation (hỗ trợ Background Proxy vượt CSP trên ChatGPT/YouTube)
@@ -844,6 +900,7 @@ class QuickSearchPalette {
         }
       }
 
+      if (signal.aborted) return;
       if (!res || !res.japanese) {
         throw new Error('No reverse translation');
       }
@@ -884,7 +941,7 @@ class QuickSearchPalette {
         this.bindEventsToCard(newCard);
       }
     } catch (e) {
-      if (e.name === 'AbortError') return;
+      if (signal.aborted || e.name === 'AbortError') return;
       const slot = this.resultsContainer.querySelector('#jp-qs-online-slot');
       if (slot && slot.querySelector('.jp-qs-loading-card')) {
         slot.innerHTML = `
@@ -900,69 +957,46 @@ class QuickSearchPalette {
     }
   }
 
-  /**
-   * Gọi API trực tuyến dịch câu hoàn chỉnh (Việt ➔ Nhật hoặc Nhật ➔ Việt)
-   */
   async fetchOnlineSentence(query, direction) {
-    const engine = window.japaneseEngine || (typeof japaneseEngine !== 'undefined' ? japaneseEngine : null);
-    this.activeOnlineAbort = new AbortController();
-    const signal = this.activeOnlineAbort.signal;
-
+    const engine = window.japaneseEngine;
+    const signal = this.beginRequest();
+    const slot = this.resultsContainer.querySelector('#jp-qs-online-slot');
+    if (!slot) return;
+    const isViToJa = direction === 'vi-ja';
     try {
-      let translation = '';
-      let romaji = '';
-
-      if (engine && engine.translateSentence) {
-        const s = window.__JP_SETTINGS__ || {};
-        const res = await engine.translateSentence(query, {
-          direction,
-          engine: s.translationEngine || 'google',
+      const s = window.__JP_SETTINGS__ || {};
+      const onlineOnly = this.currentMode === 'online';
+      const useGoogle = onlineOnly || s.aiEnableSentenceTranslate === false;
+      let result;
+      if (engine?.translateSentence) {
+        result = await engine.translateSentence(query, {
+          direction, signal, onlineOnly,
+          engine: useGoogle ? 'google' : s.translationEngine || 'google',
           apiKey: s.aiApiKey || s.geminiApiKey || '',
           provider: s.aiProvider || 'gemini',
           model: s.aiModel || 'gemini-flash-latest',
           customEndpoint: s.aiCustomEndpoint || ''
         });
-        if (res && res.meaning) {
-          translation = res.meaning;
-        }
-      }
-
-      // Fallback gọi Google Translate API qua background proxy
-      if (!translation) {
-        const sl = direction === 'vi-ja' ? 'vi' : 'ja';
-        const tl = direction === 'vi-ja' ? 'ja' : 'vi';
+      } else {
+        const [sl, tl] = direction.split('-');
         const data = await this.requestTranslation(query, sl, tl, signal);
-        if (data && data[0] && Array.isArray(data[0])) {
-          const separator = tl === 'ja' ? '' : ' ';
-          translation = data[0].map(item => item[0]).filter(Boolean).join(separator).trim();
-          const romajiItem = data[0].find(item => item && item[3]);
-          if (romajiItem && romajiItem[3]) {
-            romaji = romajiItem[3];
-          }
-        }
+        const meaning = data?.[0]?.map(item => item?.[0]).filter(Boolean).join(isViToJa ? '' : ' ').trim();
+        result = { meaning, provider: 'Google Translate' };
       }
-
-      if (!translation) {
-        throw new Error('No translation returned');
-      }
-
-      const slot = this.resultsContainer.querySelector('#jp-qs-online-slot');
-      if (!slot) return;
-
-      const isViToJa = direction === 'vi-ja';
-      const japaneseText = isViToJa ? translation : query;
-      const vietnameseText = isViToJa ? query : translation;
-
+      if (signal.aborted || !slot.isConnected) return;
+      if (!result?.meaning) throw new Error('Empty translation');
+      const japaneseText = isViToJa ? result.meaning : query;
+      const vietnameseText = isViToJa ? query : result.meaning;
+      const comparison = result.explanation || engine?.analyzeComparison?.(japaneseText)?.explanation;
       slot.innerHTML = `
         <div class="jp-qs-card jp-qs-hero-card" data-word="${this.escapeHtml(japaneseText)}" data-reading="" data-meaning="${this.escapeHtml(vietnameseText)}" title="Bấm vào thẻ để sao chép câu tiếng Nhật">
           <div class="jp-qs-card-left">
             <div class="jp-qs-hero-top">
-              <span class="jp-qs-hero-badge">🌐 Dịch câu hoàn chỉnh (${isViToJa ? 'Việt ➔ Nhật' : 'Nhật ➔ Việt'})</span>
-              <span class="jp-qs-hero-source">${isViToJa ? 'Tiếng Việt' : 'Tiếng Nhật'}: "${this.escapeHtml(query)}"</span>
+              <span class="jp-qs-hero-badge">${this.escapeHtml(result.provider || 'Dịch câu')}</span>
             </div>
-            <div class="jp-qs-hero-target">${this.escapeHtml(isViToJa ? japaneseText : vietnameseText)}</div>
-            ${!isViToJa ? `<div class="jp-qs-hero-sub">🇯🇵 Bản gốc tiếng Nhật: "${this.escapeHtml(japaneseText)}"</div>` : ''}
-            ${romaji ? `<div class="jp-qs-romaji" style="font-size:12.5px;color:#94a3b8;margin-top:2px;">${this.escapeHtml(romaji)}</div>` : ''}
+            <div class="jp-qs-hero-target">${this.escapeHtml(result.meaning)}</div>
+            <div class="jp-qs-hero-source">${this.escapeHtml(query)}</div>
+            ${comparison ? `<div class="jp-qs-hero-sub">${this.escapeHtml(comparison)}</div>` : ''}
           </div>
           <div class="jp-qs-actions">
             <button class="jp-qs-action-btn btn-speak" title="Phát âm tiếng Nhật">🔊</button>
@@ -973,78 +1007,54 @@ class QuickSearchPalette {
           </div>
         </div>
       `;
-
-      const newCard = slot.querySelector('.jp-qs-hero-card');
-      if (newCard) {
-        this.bindEventsToCard(newCard);
-      }
+      this.bindEventsToCard(slot.querySelector('.jp-qs-hero-card'));
     } catch (e) {
-      if (e.name === 'AbortError') return;
-      const slot = this.resultsContainer.querySelector('#jp-qs-online-slot');
-      if (slot) {
-        slot.innerHTML = `
-          <div class="jp-qs-empty">
-            <div style="font-size:28px;margin-bottom:6px;">⚠️</div>
-            Không thể kết nối đến dịch vụ dịch trực tuyến.<br/>
-            <small style="color:#64748b;font-size:12px;margin-top:4px;display:inline-block;">
-              Vui lòng kiểm tra lại kết nối mạng hoặc thử lại sau giây lát.
-            </small>
-          </div>
-        `;
-      }
+      if (signal.aborted || !slot.isConnected) return;
+      slot.innerHTML = '<div class="jp-qs-empty">Chưa dịch được cả câu. Kiểm tra kết nối và thử lại.</div>';
     }
   }
 
-  /**
-   * Bóc tách các từ vựng và Kanji xuất hiện bên trong một câu tiếng Nhật dài
-   */
+  // Use the same token boundaries and contextual readings as the video overlay.
   extractWordsFromSentence(sentence) {
-    const results = [];
-    if (!sentence || typeof sentence !== 'string') return results;
-    const clean = sentence.trim();
-
-    // 1. Quét từ điển chính
-    if (typeof JP_DICTIONARY !== 'undefined') {
-      const keys = Object.keys(JP_DICTIONARY).filter(k => k.length >= 2 && clean.includes(k));
-      keys.sort((a, b) => b.length - a.length);
-      for (const k of keys.slice(0, 8)) {
-        results.push({ word: k, ...JP_DICTIONARY[k] });
-      }
+    const engine = window.japaneseEngine;
+    if (!engine?.tokenizeJapanese || typeof lookupJapaneseWord !== 'function') return [];
+    const words = [], seen = new Set();
+    for (const token of engine.tokenizeJapanese(sentence.slice(0, 240))) {
+      if (!token.isJapanese) continue;
+      const entry = lookupJapaneseWord(token.word);
+      if (!entry || entry.pos === 'aux') continue;
+      const info = engine.analyze(token.word, sentence, token.start);
+      if (!info?.meaning) continue;
+      const key = [token.word, info.reading, info.meaning].join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const inflected = entry.grammarTags.length > 0;
+      const base = info.baseWord !== token.word ? info.baseWord : '';
+      const label = [base, inflected ? info.grammarForm : info.type].filter(Boolean).join(' · ');
+      words.push({ word: token.word, r: info.reading, t: label,
+        m: inflected ? info.meaning.replace(/^\[Gốc: [^\]]+\]:\s*/, '') : info.meaning });
+      if (words.length === 12) break;
     }
-
-    // 2. Quét từ điển mở rộng nếu cần thêm
-    if (results.length < 5 && typeof JP_DICTIONARY_EXPANDED !== 'undefined') {
-      const expKeys = Object.keys(JP_DICTIONARY_EXPANDED).filter(k => k.length >= 2 && clean.includes(k) && !results.some(r => r.word === k));
-      expKeys.sort((a, b) => b.length - a.length);
-      for (const k of expKeys.slice(0, 8 - results.length)) {
-        results.push({ word: k, ...JP_DICTIONARY_EXPANDED[k] });
-      }
-    }
-
-    return results;
+    return words;
   }
 
-  /**
-   * Tra cứu xuôi: Tiếng Nhật ➔ Tiếng Việt (Kanji, Hiragana, Katakana, Romaji, câu hoàn chỉnh)
-   */
   performStandardSearch(query) {
-    const isSent = this.isSentence(query);
-
-    // Nếu người dùng nhập cả câu tiếng Nhật
-    if (isSent) {
+    if (this.isSentence(query)) {
       let html = `
         <div class="jp-qs-online-slot" id="jp-qs-online-slot">
-          <div class="jp-qs-loading-card">
-            <span style="font-size:18px;">🌐</span>
-            <span>Đang dịch câu tiếng Nhật sang tiếng Việt qua Google Translate...</span>
-          </div>
+          <div class="jp-qs-loading-card">Đang dịch cả câu…</div>
         </div>
       `;
-
-      // Bóc tách các từ vựng xuất hiện trong câu
+      const suggestion = window.japaneseEngine?.suggestPlaceSpelling?.(query);
+      if (suggestion) {
+        html += `<button type="button" class="jp-qs-suggestion">
+          <span>Nếu bạn muốn nói ${this.escapeHtml(suggestion.name)}, dùng <b>${this.escapeHtml(suggestion.word)}</b> (${this.escapeHtml(suggestion.reading)})</span>
+          <span>${this.escapeHtml(suggestion.meaning)} ↗</span>
+        </button>`;
+      }
       const extractedWords = this.extractWordsFromSentence(query);
       if (extractedWords.length > 0) {
-        html += `<div class="jp-qs-section-title">📚 Từ vựng bóc tách trong câu (${extractedWords.length})</div>`;
+        html += `<div class="jp-qs-section-title">Từ và ngữ pháp trong câu</div>`;
         extractedWords.forEach(item => {
           const romaji = typeof toRomaji === 'function' ? toRomaji(item.r || '') : '';
           const showReading = item.r && item.r !== item.word;
@@ -1072,69 +1082,26 @@ class QuickSearchPalette {
 
       this.resultsContainer.innerHTML = html;
       this.bindCardEvents();
+      if (suggestion) {
+        this.resultsContainer.querySelector('.jp-qs-suggestion').addEventListener('click', () => {
+          this.input.value = suggestion.text;
+          this.input.focus();
+          this.performSearch(suggestion.text);
+        });
+      }
       this.fetchOnlineSentence(query, 'ja-vi');
       return;
     }
 
-    // Tra cứu từ đơn hoặc cụm từ ngắn
-    const matches = [];
-    const qLower = query.toLowerCase();
-
-    // Hỗ trợ chuyển Romaji sang Hiragana để tra cứu từ điển
-    let qHira = '';
-    if (typeof romajiToHiragana === 'function' && /^[a-zA-Z\s'-]+$/.test(query)) {
-      qHira = romajiToHiragana(query);
-    }
-
-    // 0. Ưu tiên kiểm tra Từ điển cá nhân do người dùng tự sửa
-    const customDict = (typeof getCustomDictionaryOverrides === 'function')
-      ? getCustomDictionaryOverrides()
-      : (typeof window !== 'undefined' && window.__JP_CUSTOM_DICTIONARY__) || {};
-    for (const [w, data] of Object.entries(customDict)) {
-      if (matches.length >= 10) break;
-      const matchWord = (w === query || w.includes(query) || (qHira && w.includes(qHira)));
-      const matchReading = (data.r && (data.r.includes(query) || (qHira && data.r.includes(qHira))));
-      const matchMeaning = (data.m && data.m.toLowerCase().includes(qLower));
-      if (matchWord || matchReading || matchMeaning) {
-        matches.push({ word: w, ...data, t: data.t || '✏️ Từ tùy chỉnh' });
-      }
-    }
-
-    // 1. Tìm trong từ điển chính
-    if (typeof JP_DICTIONARY !== 'undefined') {
-      for (const [w, data] of Object.entries(JP_DICTIONARY)) {
-        if (matches.length >= 25) break;
-        if (matches.some(m => m.word === w)) continue;
-        const matchWord = (w === query || w.includes(query) || (qHira && w.includes(qHira)));
-        const matchReading = (data.r && (data.r.includes(query) || (qHira && data.r.includes(qHira))));
-        const matchMeaning = (data.m && data.m.toLowerCase().includes(qLower));
-        if (matchWord || matchReading || matchMeaning) {
-          matches.push({ word: w, ...data });
-        }
-      }
-    }
-
-    // 2. Tìm trong từ điển mở rộng nếu chưa đủ
-    if (matches.length < 15 && typeof JP_DICTIONARY_EXPANDED !== 'undefined') {
-      for (const [w, data] of Object.entries(JP_DICTIONARY_EXPANDED)) {
-        if (matches.length >= 35) break;
-        if (!matches.some(m => m.word === w)) {
-          const matchWord = (w === query || w.includes(query) || (qHira && w.includes(qHira)));
-          const matchReading = (data.r && (data.r.includes(query) || (qHira && data.r.includes(qHira))));
-          const matchMeaning = (data.m && data.m.toLowerCase().includes(qLower));
-          if (matchWord || matchReading || matchMeaning) {
-            matches.push({ word: w, ...data });
-          }
-        }
-      }
-    }
+    const matches = typeof searchJapaneseDictionary === 'function' ? searchJapaneseDictionary(query) : [];
+    const kanji = query.length === 1 && typeof KANJI_DATA !== 'undefined' && KANJI_DATA[query];
 
     // 3. Nếu từ điển nội bộ không có từ này -> Kiểm tra nếu là tiếng Việt trước khi tra online
-    if (matches.length === 0) {
+    if (!kanji && matches.length === 0) {
       // Tự động nhận diện nếu người dùng gõ tiếng Việt ở chế độ Auto
-      if (this.currentMode === 'auto') {
+      if (this.currentMode === 'auto' && !/[ぁ-ヿ一-龯]/.test(query)) {
         const revCheck = typeof lookupVietnameseToJapanese === 'function' ? lookupVietnameseToJapanese(query, 5) : null;
-        if (revCheck && revCheck.words && revCheck.words.length > 0) {
+        if (revCheck?.words.length || revCheck?.kanji.some(item => item.score >= 90)) {
           this.performReverseSearch(query);
           return;
         }
@@ -1152,10 +1119,8 @@ class QuickSearchPalette {
       return;
     }
 
-    let html = '';
-
-    // Render danh sách từ vựng tiếng Nhật từ từ điển nội bộ
-    html += `<div class="jp-qs-section-title">📚 Từ vựng tiếng Nhật (${matches.length})</div>`;
+    let html = kanji ? this.kanjiCard(query, kanji) : '';
+    if (matches.length) html += `<div class="jp-qs-section-title">📚 Từ vựng tiếng Nhật (${matches.length})</div>`;
     matches.forEach(item => {
       const romaji = typeof toRomaji === 'function' ? toRomaji(item.r || '') : '';
       const showReading = item.r && item.r !== item.word;
@@ -1201,17 +1166,17 @@ class QuickSearchPalette {
    */
   async fetchOnlineStandardWord(query) {
     const engine = window.japaneseEngine || (typeof japaneseEngine !== 'undefined' ? japaneseEngine : null);
-    this.activeOnlineAbort = new AbortController();
-    const signal = this.activeOnlineAbort.signal;
+    const signal = this.beginRequest();
 
     try {
       let result = null;
-      if (engine && engine.translateOnline) {
-        result = await engine.translateOnline(query, signal);
+      if (engine?.fetchOnlineData) {
+        result = await engine.fetchOnlineData(query, signal);
+        if (signal.aborted) return;
       }
 
       // Direct Google Translate single API qua background proxy
-      if (!result) {
+      if (!engine?.fetchOnlineData && !result) {
         const data = await this.requestTranslation(query, 'ja', 'vi', signal);
         if (data) {
           let translation = '';
@@ -1251,6 +1216,7 @@ class QuickSearchPalette {
         }
       }
 
+      if (signal.aborted) return;
       if (!result || !result.meaning) {
         throw new Error('Not found online');
       }
@@ -1258,8 +1224,9 @@ class QuickSearchPalette {
       const slot = this.resultsContainer.querySelector('#jp-qs-online-slot');
       if (!slot) return;
 
-      const readingText = result.reading || '';
-      const romajiText = result.romaji || '';
+      const local = /[一-龯]/.test(query) && typeof lookupJapaneseWord === 'function' && lookupJapaneseWord(query);
+      const readingText = local?.reading || result.reading || '';
+      const romajiText = local?.reading && typeof toRomaji === 'function' ? toRomaji(local.reading) : result.romaji || '';
       const showReading = readingText && readingText !== query;
 
       slot.innerHTML = `
@@ -1291,7 +1258,7 @@ class QuickSearchPalette {
         this.bindEventsToCard(newCard);
       }
     } catch (e) {
-      if (e.name === 'AbortError') return;
+      if (signal.aborted || e.name === 'AbortError') return;
       const slot = this.resultsContainer.querySelector('#jp-qs-online-slot');
       if (slot) {
         slot.innerHTML = `
@@ -1461,8 +1428,8 @@ class QuickSearchPalette {
         const word = card.getAttribute('data-word');
         if (word) {
           if (this.input) this.input.value = word;
-          this.setMode('ai');
-          this.performAiSearch(word);
+          if (this.currentMode === 'ai') this.performSearch(word);
+          else this.setMode('ai');
         }
       });
     }
@@ -1497,6 +1464,7 @@ class QuickSearchPalette {
         e.stopPropagation();
         const char = strokeBtn.getAttribute('data-kanji');
         if (window.__JP_OPEN_STROKE_MODAL) {
+          this.close();
           window.__JP_OPEN_STROKE_MODAL(char);
         }
       });
@@ -1856,6 +1824,9 @@ class QuickSearchPalette {
       }
 
       .jp-qs-hero-card {
+        align-items: flex-start;
+        flex-direction: column;
+        overflow-wrap: anywhere;
         background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(16, 185, 129, 0.1));
         border: 1.5px solid rgba(56, 189, 248, 0.45);
         box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
@@ -1880,7 +1851,7 @@ class QuickSearchPalette {
       }
 
       .jp-qs-hero-source {
-        font-size: 11.5px;
+        font-size: 15px;
         color: #cbd5e1;
         background: rgba(255, 255, 255, 0.06);
         padding: 2px 7px;
@@ -1898,8 +1869,29 @@ class QuickSearchPalette {
 
       .jp-qs-hero-sub {
         font-size: 13px;
-        color: #94a3b8;
+        color: #b7cedf;
+        line-height: 1.55;
         margin-top: 4px;
+      }
+
+      .jp-qs-suggestion {
+        display: grid;
+        gap: 3px;
+        width: 100%;
+        padding: 10px 14px;
+        font-size: 13px;
+        text-align: left;
+        color: #dbeafe;
+        background: #12273b;
+        border: 1px solid #265176;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+      .jp-qs-suggestion b, .jp-qs-suggestion span + span { color: #7dd3fc; }
+      .jp-qs-suggestion:hover { border-color: #38bdf8; }
+      @media (max-width: 590px) {
+        .jp-qs-card { flex-direction: column; align-items: flex-start; }
+        .jp-qs-actions { flex-wrap: wrap; max-width: 100%; }
       }
 
       .jp-qs-reverse-card {

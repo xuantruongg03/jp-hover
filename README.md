@@ -29,23 +29,31 @@ Khác biệt hoàn toàn với các phần mềm thương mại đắt đỏ (nh
 
 ## 🌟 2. Ma Trận Tính Năng Đột Phá (Feature Matrix)
 
+### Tra từ và dịch câu với Alt + S
+
+- Nhập từ bằng Kanji, kana, romaji hoặc nghĩa tiếng Việt. Thử `食べました` để xem cách đọc và dạng gốc `食べる`, hoặc `はし` để xem các từ đồng âm. Nhập một chữ như `涼` để xem âm Hán Việt, On và Kun.
+- Nhập câu ngắn như `北海道は大阪より涼しいです` để xem bản dịch “Hokkaido mát hơn Osaka” và các từ theo thứ tự trong câu. Một số câu so sánh khẳng định được xử lý ngay trên máy. Gợi ý chính tả chỉ thay đổi câu khi bạn chọn.
+- Chế độ **Dịch trực tuyến** gửi văn bản đến Google Translate. Trong các chế độ tra cứu thông thường, nếu từ điển hoặc quy tắc tại chỗ chưa đủ, tiện ích vẫn có thể gọi dịch vụ dịch đã cấu hình.
+
 ### Phụ đề âm thanh Nhật ⇄ Việt
 
 1. Trong popup, mở **Phụ đề âm thanh** và chọn **Trong trình duyệt**. Cài đặt mới dùng chế độ này. Nếu đã lưu cấu hình máy chủ, bạn có thể chuyển qua lại khi đã dừng thu âm.
 2. Chọn chiều dịch và **Trên máy · Tự động**. Nếu thấy nút **Tải gói dịch Chrome**, bấm và giữ popup mở đến khi tải xong. Nếu Chrome Translator chưa sẵn sàng, tiện ích tự tải M2M100 từ Hugging Face khi phát hiện âm thanh hoặc cần dịch phụ đề (khoảng 640 MB dùng chung cho cả hai chiều). Bạn có thể đóng popup trong lúc tải M2M100. Mô hình được lưu vào bộ nhớ đệm để dùng lại khi không có mạng.
-3. Mở tab có video, nhấn **Alt+L** để bật hoặc tắt. Đợi hiện **Whisper · WebGPU** hoặc **Whisper · CPU** rồi phát video. Âm thanh trong lúc tải mô hình sẽ được bỏ qua.
+3. Mở tab có video, nhấn **Alt+L** để bật hoặc tắt. Bạn có thể tiếp tục xem bình thường. Nếu cần nhận diện trực tiếp, lời thoại trong lúc tải Whisper có thể bị bỏ qua.
 4. Muốn chuyển phụ đề sang video ở tab khác, nhấn **Alt+L** trên tab đó hoặc chọn **Chuyển phụ đề sang tab này** trong popup. Tiện ích chỉ thu âm một tab mỗi lần.
 
 **Đọc âm thanh trong khi xem video**
 
-1. Chọn **Trong trình duyệt**, chọn chiều dịch và bật **Dịch**. Bấm **Quét nền** trên khung phụ đề. Video vẫn phát với âm lượng, tốc độ và vị trí do bạn điều khiển. Có thể bấm **Dừng quét** bất cứ lúc nào.
-2. Trên YouTube, tiện ích giữ trong RAM tối đa 2 MiB dữ liệu âm thanh WebM/Opus vừa được trình phát nạp cho mỗi luồng, kể từ lúc mở trang. Chỉ khi bấm **Quét nền**, tiện ích mới giải mã dữ liệu này cho Whisper. Không mở thêm trình phát hoặc tải lại video. Ngoài YouTube, chế độ này hỗ trợ tệp Blob cùng nguồn dài tối đa 10 phút, dung lượng tối đa 32 MiB.
+1. Chọn **Trong trình duyệt**, chọn chiều dịch và bật **Dịch**. Bật **Tự chọn phụ đề và quét nền trên YouTube** để dùng phụ đề có mốc thời gian hoặc tự đọc trước phần âm thanh tương thích đã nạp. Bạn cũng có thể bấm **Quét nền** hoặc **Dừng quét** trên khung phụ đề. Video giữ nguyên âm lượng, tốc độ và vị trí phát.
+2. Trên YouTube, tiện ích giữ trong RAM tối đa 2 MiB dữ liệu âm thanh WebM/Opus vừa được trình phát nạp cho mỗi luồng, kể từ lúc mở trang. Chỉ khi đang quét, tiện ích mới giải mã dữ liệu này cho Whisper. Không mở thêm trình phát hoặc tải lại video. Ngoài YouTube, chế độ quét thủ công hỗ trợ tệp Blob cùng nguồn dài tối đa 10 phút, dung lượng tối đa 32 MiB.
 3. Phụ đề xuất hiện theo thời gian phát khi từng câu sẵn sàng. Tiện ích theo dõi tối đa 60 phút từ lúc bật, tùy lượng âm thanh trình phát đã nạp. Máy chậm, tua nhanh hoặc tải mô hình lần đầu có thể khiến vài câu bị trễ hoặc bỏ qua. Nếu không có dữ liệu tương thích, tiện ích quay lại phụ đề có sẵn hoặc nghe trực tiếp. Livestream và nội dung được bảo vệ không hỗ trợ quét nền.
 4. Khi quét xong, văn bản và mốc thời gian được giữ trong bộ nhớ trang cho cùng video. Bấm **Xóa bản quét** để bỏ kết quả. Tải lại hoặc đóng trang sẽ mất bản quét.
 
-**Video có phụ đề** — Bật **Ưu tiên phụ đề có sẵn**. Với YouTube, mở phần mô tả, chọn **Hiện bản chép lời** và chọn đúng ngôn ngữ đang nghe. Khi đọc được bản chép lời hoặc phụ đề HTML5 có mốc thời gian, khung hiện **Đọc trước · 15 giây**. Tiện ích chuẩn bị bản dịch của các câu trong 15 giây sắp tới và hiển thị theo đồng hồ video, kể cả khi tua hoặc đổi tốc độ. Độ chính xác phụ thuộc vào mốc thời gian có sẵn. Chế độ dịch trực tuyến sẽ gửi cả phần văn bản đọc trước cho dịch vụ đã chọn.
+**Video có phụ đề** — Với YouTube, mở phần mô tả, chọn **Hiện bản chép lời** và chọn đúng ngôn ngữ đang nghe. Khi đọc được bản chép lời hoặc phụ đề HTML5 có mốc thời gian, khung hiện **Đọc trước · 15 giây**. Nếu video có hai đường phụ đề HTML5 Nhật và Việt, tiện ích ghép các câu có mốc thời gian trùng khớp và chỉ dịch phần còn thiếu. Khi dịch chậm, tiện ích ưu tiên câu có thể hiển thị kịp trong 15 giây sắp tới. Chế độ dịch trực tuyến sẽ gửi cả phần văn bản cần dịch trước cho dịch vụ đã chọn.
 
-**Livestream và video thiếu phụ đề** — Whisper chỉ nhận âm thanh đang phát. Tiện ích chờ khoảng 300 ms khi ngắt câu, xử lý từng đoạn khoảng 2,6 giây khi nói liên tục và điều chỉnh theo tốc độ máy. Việc nhận diện và dịch vẫn cần thêm thời gian. Bản gốc hiện trước. Nếu bản dịch về sau khi chuyển câu, bạn có thể xem lại trong lịch sử. Tắt **Ưu tiên phụ đề có sẵn** nếu bạn luôn muốn nghe từ âm thanh.
+**Học theo câu** — Rê chuột lên từ để xem cách đọc và nghĩa theo ngữ cảnh. Với câu có mốc thời gian, bấm **↺ Nghe lại** trong khung hoặc lịch sử để phát từ đầu câu bằng giọng gốc. Bản dịch về muộn được cập nhật trong lịch sử mà không thay thế câu đang phát.
+
+**Livestream và video không đọc trước được** — Whisper chỉ nhận âm thanh đang phát. Tiện ích chờ tối đa khoảng 300 ms khi ngắt câu. Khi nói liên tục, tiện ích bắt đầu với đoạn khoảng 2,6 giây, giảm xuống 2 giây sau hai lượt nhận diện nhanh hoặc tăng độ dài nếu máy chậm. Việc nhận diện và dịch vẫn cần thêm thời gian. Bản gốc hiện trước. Tắt **Tự chọn phụ đề và quét nền trên YouTube** nếu bạn muốn nghe trực tiếp.
 
 Khung phụ đề mặc định nằm giữa phần dưới của video. Kéo thanh trên để đổi vị trí riêng cho từng trình phát trong trang hiện tại. Nhấp đúp vào khoảng trống trên thanh để đặt lại vị trí. Nếu tải gói dịch bị gián đoạn do mạng, tiện ích sẽ thử lại một lần khi có lời thoại sau 15 giây và mạng đã kết nối.
 

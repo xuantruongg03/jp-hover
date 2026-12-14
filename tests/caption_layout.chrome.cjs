@@ -140,11 +140,27 @@ async function main() {
     await seek(31, 'vi 三');
     await seek(1, 'vi 一');
     assert.deepEqual(await doc.evaluate(() => requests), ['一', '二', '三']);
+    await a.page.evaluate(() => {
+      const vi = document.querySelector('#player video').addTextTrack('subtitles', 'Vietnamese', 'vi');
+      vi.addCue(new VTTCue(0, 0.4, 'Mở đầu'));
+      vi.addCue(new VTTCue(0.5, 4.1, 'Một'));
+      vi.addCue(new VTTCue(5.1, 8.9, 'Hai'));
+      vi.mode = 'disabled';
+    });
+    await seek(1.2, 'Một');
+    await seek(7, 'Hai');
+    await a.page.locator('#jp-lc-replay-btn').click();
+    await a.page.waitForFunction(() => {
+      const video = document.querySelector('#player video');
+      return !video.paused && video.currentTime >= 5 && video.currentTime < 6;
+    }, null, { timeout: 3000 });
+    assert.deepEqual(await doc.evaluate(() => requests), ['一', '二', '三']);
     await sw.evaluate(() => {
       liveCaptionState.config.whisperUseTimeline = false;
       broadcastLiveCaptionState();
     });
-    await a.page.waitForFunction(() => document.querySelector('#player video').textTracks[0].mode === 'disabled', null, { timeout: 3000 });
+    await a.page.waitForFunction(() => Array.from(document.querySelector('#player video').textTracks)
+      .every(t => t.mode === 'disabled'), null, { timeout: 3000 });
     assert.equal(await sw.evaluate(() => liveCaptionState.timeline), false);
     console.log('Passed timed captions, 15s lookahead, seeks, cache and return to live audio.');
   } finally {

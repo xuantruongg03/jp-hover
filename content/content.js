@@ -2102,24 +2102,18 @@
         const lcWord = groupedWord || rawLcWord;
         if (lcWord && isJapaneseText(lcWord)) {
           cancelHideSchedule();
-          if (lcWord === currentWord && cardElem && cardElem.classList.contains('visible')) {
+          if (lcWord === currentWord && lastHoverSpan.node === wordSpan &&
+              currentContextSentence === lcSentence && cardElem?.classList.contains('visible')) {
             return;
           }
           currentContextSentence = lcSentence;
+          lastHoverSpan = { node: wordSpan, start: lcOffset, end: lcOffset + lcWord.length, word: lcWord };
           let analyzed = null;
           try {
             analyzed = japaneseEngine.analyze(lcWord, lcSentence, lcOffset);
           } catch (_) {}
           if (analyzed) {
             analyzed.word = lcWord;
-            const inlineReading = wordSpan.getAttribute('data-jp-reading') || '';
-            if (inlineReading && lcWord === rawLcWord && isJapaneseText(inlineReading) && /[一-龯]/.test(lcWord)) {
-              analyzed.reading = inlineReading;
-              analyzed.speechText = inlineReading;
-              if (typeof toRomaji === 'function') {
-                analyzed.romaji = toRomaji(inlineReading);
-              }
-            }
             showTooltip(analyzed, clientX, clientY, null);
             return;
           }

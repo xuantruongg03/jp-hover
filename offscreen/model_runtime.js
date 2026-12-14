@@ -19,10 +19,12 @@ function configureRuntimeEnv() {
       mjs: `${vendorBase}ort-wasm-simd-threaded.asyncify.mjs`,
       wasm: `${vendorBase}ort-wasm-simd-threaded.asyncify.wasm`
     };
-    // Whisper and translation can run concurrently. Leave headroom for playback.
+    // Keep the larger translation model on one thread. Whisper and M2M100
+    // already run in parallel, and Chrome still needs CPU for video playback.
     const cores = navigator.hardwareConcurrency || 1;
     const threaded = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
-    env.backends.onnx.wasm.numThreads = threaded && cores >= 4 ? 2 : 1;
+    const whisper = globalThis.location.pathname.endsWith('/whisper_worker.js');
+    env.backends.onnx.wasm.numThreads = whisper && threaded && cores >= 4 ? 2 : 1;
     env.backends.onnx.wasm.proxy = false;
   }
 }

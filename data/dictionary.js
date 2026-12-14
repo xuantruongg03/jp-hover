@@ -5274,7 +5274,39 @@ const JP_DICTIONARY_EXTENSIONS = {
   "の": { r: "の", speechText: "の", m: "Trợ từ Sở hữu 'Của' / Danh từ hóa", t: "Trợ từ N5", pos: "prt", p: 0 },
   "から": { r: "から", speechText: "から", m: "Trợ từ 'Từ' (điểm bắt đầu) / Vì vậy, bởi vì", t: "Trợ từ N5", pos: "prt", p: 1 },
   "まで": { r: "まで", speechText: "まで", m: "Trợ từ 'Đến tận' (điểm kết thúc, giới hạn)", t: "Trợ từ N5", pos: "prt", p: 1 },
-  "より": { r: "より", speechText: "より", m: "Trợ từ So sánh 'Hơn so với'", t: "Trợ từ N5", pos: "prt", p: 0 },
+  "より": { r: "より", speechText: "より", m: "So với (mốc so sánh), từ (điểm xuất phát trong cách nói trang trọng)", t: "Trợ từ N5", pos: "prt", p: 0 },
+  "なら": { r: "なら", m: "Nếu, nếu nói về", t: "Trợ từ điều kiện", pos: "prt" },
+  "橋": { r: "はし", m: "Cầu, cây cầu", t: "Danh từ", pos: "n" },
+  "箸": { r: "はし", m: "Đũa, đôi đũa", t: "Danh từ", pos: "n" },
+  "端": { r: "はし", m: "Mép, rìa, đầu mút", t: "Danh từ", pos: "n" },
+  "飴": { r: "あめ", m: "Kẹo, kẹo cứng", t: "Danh từ", pos: "n" },
+  "紙": { r: "かみ", m: "Giấy", t: "Danh từ", pos: "n" },
+  "髪": { r: "かみ", m: "Tóc", t: "Danh từ", pos: "n" },
+  "神": { r: "かみ", m: "Thần, thần linh", t: "Danh từ", pos: "n" },
+  "飼う": { r: "かう", m: "Nuôi (động vật)", t: "Động từ nhóm I", pos: "v1" },
+  "合う": { r: "あう", m: "Hợp, phù hợp, khớp", t: "Động từ nhóm I", pos: "v1" },
+  "聴く": { r: "きく", m: "Lắng nghe, nghe chăm chú (nhạc, bài giảng)", t: "Động từ nhóm I", pos: "v1" },
+  "観る": { r: "みる", m: "Xem (phim, kịch, trận đấu)", t: "Động từ nhóm II", pos: "v2" },
+  "描く": { r: "えがく", m: "Vẽ, miêu tả, hình dung", t: "Động từ nhóm I", pos: "v1" },
+  "道路": { r: "どうろ", m: "Đường sá, đường giao thông", t: "Danh từ", pos: "n" },
+  "東京駅": { r: "とうきょうえき", m: "Ga Tokyo", t: "Địa danh", pos: "n-place" },
+  "比べる": { r: "くらべる", m: "So sánh, đối chiếu", t: "Động từ nhóm II", pos: "v2" },
+  "比較": { r: "ひかく", m: "So sánh, sự so sánh", t: "Danh từ", pos: "n" },
+  "低い": { r: "ひくい", m: "Thấp (độ cao, nhiệt độ, giọng nói)", t: "Tính từ -i", pos: "adj-i" },
+  "温かい": { r: "あたたかい", m: "Ấm (đồ ăn, thức uống), ấm áp (tình cảm)", t: "Tính từ -i", pos: "adj-i" },
+  "気温": { r: "きおん", m: "Nhiệt độ không khí", t: "Danh từ", pos: "n" },
+  "湿度": { r: "しつど", m: "Độ ẩm", t: "Danh từ", pos: "n" },
+  "気候": { r: "きこう", m: "Khí hậu", t: "Danh từ", pos: "n" },
+  "暑さ": { r: "あつさ", m: "Cái nóng, độ nóng của thời tiết", t: "Danh từ", pos: "n" },
+  "寒さ": { r: "さむさ", m: "Cái lạnh, mức độ rét", t: "Danh từ", pos: "n" },
+  "涼しさ": { r: "すずしさ", m: "Sự mát mẻ, hơi mát", t: "Danh từ", pos: "n" },
+  "快適": { r: "かいてき", m: "Thoải mái, dễ chịu", t: "Tính từ -na", pos: "adj-na" },
+  "田舎": { r: "いなか", m: "Nông thôn, quê nhà", t: "Danh từ", pos: "n" },
+  "都会": { r: "とかい", m: "Thành thị, đô thị", t: "Danh từ", pos: "n" },
+  "海外": { r: "かいがい", m: "Nước ngoài, hải ngoại", t: "Danh từ", pos: "n" },
+  "旅行": { r: "りょこう", m: "Du lịch, chuyến đi", t: "Danh từ", pos: "n" },
+  "観光": { r: "かんこう", m: "Tham quan, du lịch", t: "Danh từ", pos: "n" },
+  "地方": { r: "ちほう", m: "Địa phương, vùng miền", t: "Danh từ", pos: "n" },
   "日": { r: "ひ", speechText: "ひ", m: "Mặt trời, ban ngày, ngày", t: "Danh từ N5", pos: "n", p: 0 },
   "時": { r: "とき", speechText: "とき", m: "Thời gian, lúc, khi (子供の時: lúc còn nhỏ)", t: "Danh từ N5", pos: "n", p: 2 },
   "年": { r: "とし", speechText: "とし", m: "Năm, tuổi tác (年を取る: thêm tuổi)", t: "Danh từ N5", pos: "n", p: 2 },
@@ -5518,6 +5550,34 @@ if (expandedDict) {
   } catch (_) {}
 }
 
+// Use whole place names when segmenting a sentence, including kana spellings.
+const JP_PLACES = [
+  ['北海道', 'ほっかいどう', 'Hokkaido'], ['青森', 'あおもり', 'Aomori'], ['岩手', 'いわて', 'Iwate'],
+  ['宮城', 'みやぎ', 'Miyagi'], ['秋田', 'あきた', 'Akita'], ['山形', 'やまがた', 'Yamagata'],
+  ['福島', 'ふくしま', 'Fukushima'], ['茨城', 'いばらき', 'Ibaraki'], ['栃木', 'とちぎ', 'Tochigi'],
+  ['群馬', 'ぐんま', 'Gunma'], ['埼玉', 'さいたま', 'Saitama'], ['千葉', 'ちば', 'Chiba'],
+  ['東京', 'とうきょう', 'Tokyo'], ['神奈川', 'かながわ', 'Kanagawa'], ['新潟', 'にいがた', 'Niigata'],
+  ['富山', 'とやま', 'Toyama'], ['石川', 'いしかわ', 'Ishikawa'], ['福井', 'ふくい', 'Fukui'],
+  ['山梨', 'やまなし', 'Yamanashi'], ['長野', 'ながの', 'Nagano'], ['岐阜', 'ぎふ', 'Gifu'],
+  ['静岡', 'しずおか', 'Shizuoka'], ['愛知', 'あいち', 'Aichi'], ['三重', 'みえ', 'Mie'],
+  ['滋賀', 'しが', 'Shiga'], ['京都', 'きょうと', 'Kyoto'], ['大阪', 'おおさか', 'Osaka'],
+  ['兵庫', 'ひょうご', 'Hyogo'], ['奈良', 'なら', 'Nara'], ['和歌山', 'わかやま', 'Wakayama'],
+  ['鳥取', 'とっとり', 'Tottori'], ['島根', 'しまね', 'Shimane'], ['岡山', 'おかやま', 'Okayama'],
+  ['広島', 'ひろしま', 'Hiroshima'], ['山口', 'やまぐち', 'Yamaguchi'], ['徳島', 'とくしま', 'Tokushima'],
+  ['香川', 'かがわ', 'Kagawa'], ['愛媛', 'えひめ', 'Ehime'], ['高知', 'こうち', 'Kochi'],
+  ['福岡', 'ふくおか', 'Fukuoka'], ['佐賀', 'さが', 'Saga'], ['長崎', 'ながさき', 'Nagasaki'],
+  ['熊本', 'くまもと', 'Kumamoto'], ['大分', 'おおいた', 'Oita'], ['宮崎', 'みやざき', 'Miyazaki'],
+  ['鹿児島', 'かごしま', 'Kagoshima'], ['沖縄', 'おきなわ', 'Okinawa'],
+  ['札幌', 'さっぽろ', 'Sapporo'], ['仙台', 'せんだい', 'Sendai'], ['横浜', 'よこはま', 'Yokohama'],
+  ['名古屋', 'なごや', 'Nagoya'], ['神戸', 'こうべ', 'Kobe'], ['富士山', 'ふじさん', 'Núi Phú Sĩ'],
+  ['関東', 'かんとう', 'Kanto'], ['関西', 'かんさい', 'Kansai'], ['九州', 'きゅうしゅう', 'Kyushu'],
+  ['四国', 'しこく', 'Shikoku'], ['本州', 'ほんしゅう', 'Honshu'], ['ハノイ', 'ハノイ', 'Hà Nội'],
+  ['ホーチミン市', 'ホーチミンし', 'Thành phố Hồ Chí Minh'], ['ダナン', 'ダナン', 'Đà Nẵng']
+];
+for (const [word, r, m] of JP_PLACES) {
+  JP_DICTIONARY[word] ??= { r, m, t: 'Địa danh', pos: 'n-place' };
+}
+
 // 3. Xây dựng Bảng Chỉ mục Tra chéo Kana -> Kanji (Bidirectional Reading Index)
 const READING_TO_WORDS_MAP = new Map();
 
@@ -5535,6 +5595,7 @@ buildReadingIndex();
 
 // Bộ nhớ đệm tra cứu nhanh LRU Cache
 const LOOKUP_CACHE = new Map();
+let dictionarySearchIndex;
 
 // Từ điển cá nhân do người dùng tùy chỉnh / báo sửa trực tiếp
 let JP_CUSTOM_DICTIONARY = {};
@@ -5542,6 +5603,8 @@ let JP_CUSTOM_DICTIONARY = {};
 function setCustomDictionaryOverrides(customMap) {
   JP_CUSTOM_DICTIONARY = (customMap && typeof customMap === 'object') ? { ...customMap } : {};
   LOOKUP_CACHE.clear();
+  dictionarySearchIndex = null;
+  if (typeof window !== 'undefined') window.japaneseEngine?.clauseTokenCache?.clear();
   if (typeof window !== 'undefined') {
     window.__JP_CUSTOM_DICTIONARY__ = JP_CUSTOM_DICTIONARY;
   }
@@ -5570,7 +5633,7 @@ if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
  * Tìm kiếm mục từ điển theo từ viết bằng Kanji hoặc đọc bằng Kana (ưu tiên bản sửa cá nhân)
  */
 function findDictionaryEntry(text) {
-  if (JP_CUSTOM_DICTIONARY[text]) {
+  if (Object.hasOwn(JP_CUSTOM_DICTIONARY, text)) {
     const custom = JP_CUSTOM_DICTIONARY[text];
     const base = JP_DICTIONARY[text] || {};
     return {
@@ -5588,12 +5651,12 @@ function findDictionaryEntry(text) {
       isKanaMatch: false
     };
   }
-  if (JP_DICTIONARY[text]) {
+  if (Object.hasOwn(JP_DICTIONARY, text)) {
     return { baseWord: text, item: JP_DICTIONARY[text], isKanaMatch: false };
   }
   if (READING_TO_WORDS_MAP.has(text)) {
     const kanjiKey = READING_TO_WORDS_MAP.get(text)[0];
-    return { baseWord: kanjiKey, item: JP_DICTIONARY[kanjiKey], isKanaMatch: true };
+    return { ...findDictionaryEntry(kanjiKey), isKanaMatch: true };
   }
   return null;
 }
@@ -5811,6 +5874,7 @@ function lookupJapaneseWord(word) {
               pos: found.item.pos || '',
               pitch: typeof found.item.p !== 'undefined' ? found.item.p : null,
               grammarTags: nextTags,
+              isCustomOverride: !!found.item.isCustomOverride,
               grammarForm: nextForms.join(' + ')
             };
             cacheLookup(cleanWord, result);
@@ -5860,6 +5924,66 @@ function removeVietnameseTones(str) {
     .trim();
 }
 
+// Build only on first search. JP_DICTIONARY already contains the expansion.
+function getDictionarySearchIndex() {
+  if (dictionarySearchIndex) return dictionarySearchIndex;
+  const words = new Set([...Object.keys(JP_CUSTOM_DICTIONARY), ...Object.keys(JP_DICTIONARY)]);
+  const classifier = /^(?:con|cái|chiếc|người|trái|quả|cây|ngôi|bức|tấm|sự|việc|đồ)\s+/;
+  dictionarySearchIndex = Array.from(words, word => {
+    const { item } = findDictionaryEntry(word);
+    const reading = typeof katakanaToHiragana === 'function' ? katakanaToHiragana(item.r) : item.r;
+    const latin = typeof toRomaji === 'function' ? toRomaji(reading) : '';
+    const parts = (item.m || '').toLowerCase().split(/[,;\/()•\n]/).map(s => s.trim()).filter(Boolean);
+    const meanings = [...new Set([...parts, ...parts.map(p => p.replace(classifier, ''))])];
+    const hv = typeof getHanViet === 'function' ? getHanViet(word).toLowerCase() : '';
+    return { word, item, reading, latin, meanings, plain: meanings.map(removeVietnameseTones),
+      hv, plainHv: removeVietnameseTones(hv) };
+  });
+  return dictionarySearchIndex;
+}
+
+// Rank all candidates before limiting the result list. An exact match near
+// the end of the dictionary must beat the first 25 partial matches.
+function searchJapaneseDictionary(query, limit = 25, reverse = false) {
+  const raw = query.normalize('NFKC').trim();
+  if (!raw) return [];
+  const q = raw.toLowerCase().replace(/\s+/g, ' ');
+  const plain = removeVietnameseTones(q);
+  const accented = plain !== q;
+  const latin = /^[a-zāīūēō'-]+$/i.test(q) ? q : '';
+  const kana = latin && typeof romajiToHiragana === 'function' ? romajiToHiragana(q)
+    : typeof katakanaToHiragana === 'function' ? katakanaToHiragana(q) : q;
+  const matches = [];
+  if (!reverse && kana.length <= 32 && /^[ぁ-ヿ一-龯々]+$/.test(kana)) {
+    const form = lookupJapaneseWord(latin ? kana : raw) || (raw !== kana ? lookupJapaneseWord(kana) : null);
+    if (form?.grammarTags.length && form.baseWord !== raw) {
+      const base = findDictionaryEntry(form.baseWord).item;
+      matches.push({ word: latin ? kana : raw, r: form.reading, m: base.m,
+        t: form.baseWord + ' · ' + form.grammarForm, score: 195 });
+    }
+  }
+  for (const { word, item, reading, latin: romaji, meanings, plain: folded, hv, plainHv } of getDictionarySearchIndex()) {
+    let score = 0;
+    if (!reverse && word === raw) score = 210;
+    else if (!reverse && (reading === kana || (latin && latin === romaji))) score = 190;
+    else if (meanings.includes(q)) score = 172;
+    else if (hv === q && (word.length === 1 || q.includes(' '))) score = 165;
+    else if (folded.includes(plain)) score = accented && !latin ? 115 : 160;
+    else if (plainHv === plain && (word.length === 1 || q.includes(' '))) score = 155;
+    else if (!reverse && (word.startsWith(raw) || reading?.startsWith(kana) || (latin && romaji.startsWith(latin)))) score = 140;
+    else if (!reverse && (word.includes(raw) || reading?.includes(kana))) score = 120;
+    else if (meanings.some(p => p.startsWith(q) || p.includes(' ' + q))) score = 110;
+    else if (folded.some(p => p.startsWith(plain) || p.includes(' ' + plain))) score = accented ? 65 : 95;
+    else if (q.length > 1 && meanings.some(p => p.includes(q))) score = 60;
+    else if (plain.length > 1 && folded.some(p => p.includes(plain))) score = accented ? 35 : 50;
+    if (!score) continue;
+    if (item.isCustomOverride) score += 4;
+    if (/N[45]/.test(item.t)) score += 1;
+    matches.push({ word, ...item, score });
+  }
+  return matches.sort((a, b) => b.score - a.score || a.word.length - b.word.length).slice(0, limit);
+}
+
 /**
  * Kiểm tra xem chuỗi có phải tiếng Việt hay không (hỗ trợ cả có dấu và không dấu)
  * @param {string} str 
@@ -5867,10 +5991,14 @@ function removeVietnameseTones(str) {
  */
 function isVietnameseQuery(str) {
   if (!str || typeof str !== 'string') return false;
-  const s = str.trim();
+  const s = str.normalize('NFKC').trim();
   if (!s) return false;
   // 1. Nếu chứa ký tự tiếng Nhật (Kana, Kanji) -> chắc chắn tiếng Nhật
   if (/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(s)) return false;
+  if (/^[a-zāīūēō'-]{3,}$/i.test(s) && typeof romajiToHiragana === 'function') {
+    const kana = romajiToHiragana(s);
+    if (READING_TO_WORDS_MAP.has(kana) || Object.hasOwn(JP_DICTIONARY, kana)) return false;
+  }
   // 2. Chứa dấu tiếng Việt hoặc chữ đ/Đ
   if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(s)) return true;
   // 3. Chứa phụ âm đầu đặc trưng tiếng Việt không tồn tại trong Romaji tiếng Nhật:
@@ -5908,77 +6036,7 @@ function lookupVietnameseToJapanese(query, maxResults = 30) {
 
   const qLower = clean.toLowerCase();
   const qNoTone = removeVietnameseTones(clean);
-  const hasTone = (clean !== qNoTone);
-  const words = [];
-  const seenWords = new Set();
-
-  // Danh sách từ điển quét: gồm Từ điển chính và Từ điển mở rộng (nếu có)
-  const dictList = [JP_DICTIONARY];
-  const expDict = (typeof JP_DICTIONARY_EXPANDED !== 'undefined' ? JP_DICTIONARY_EXPANDED : null) ||
-                  (typeof window !== 'undefined' && window.JP_DICTIONARY_EXPANDED) ||
-                  (typeof globalThis !== 'undefined' && globalThis.JP_DICTIONARY_EXPANDED);
-  if (expDict && typeof expDict === 'object') {
-    dictList.push(expDict);
-  }
-
-  // Tiền tố lượng từ / loại từ tiếng Việt thường gặp
-  const classifierRegex = /^(?:con|cái|chiếc|người|trái|quả|cây|ngôi|bức|tấm|sự|việc|đồ)\s+/i;
-
-  for (const dict of dictList) {
-    for (const [w, data] of Object.entries(dict)) {
-      if (!data || !data.m || seenWords.has(w)) continue;
-      const mLower = data.m.toLowerCase();
-      const mNoTone = removeVietnameseTones(data.m);
-
-      let score = 0;
-      const rawParts = mLower.split(/[,;\/()•\n]/).map(s => s.trim()).filter(Boolean);
-      const rawPartsNoTone = mNoTone.split(/[,;\/()•\n]/).map(s => s.trim()).filter(Boolean);
-
-      // Thêm các biến thể loại bỏ lượng từ (vd: "con chó" -> "chó", "cái bàn" -> "bàn")
-      const parts = [];
-      const partsNoTone = [];
-      for (let i = 0; i < rawParts.length; i++) {
-        const p = rawParts[i];
-        const pNt = rawPartsNoTone[i];
-        parts.push(p);
-        partsNoTone.push(pNt);
-        const stripped = p.replace(classifierRegex, '').trim();
-        const strippedNt = pNt.replace(classifierRegex, '').trim();
-        if (stripped !== p) parts.push(stripped);
-        if (strippedNt !== pNt) partsNoTone.push(strippedNt);
-      }
-
-      // 1. Khớp chính xác cụm nghĩa (Exact Match)
-      if (parts.includes(qLower)) {
-        score = 110;
-      } else if (partsNoTone.includes(qNoTone)) {
-        score = hasTone ? 70 : 100;
-      }
-      // 2. Nghĩa bắt đầu bằng từ khóa hoặc chứa từ hoàn chỉnh
-      else if (parts.some(p => p.startsWith(qLower) || p.includes(' ' + qLower))) {
-        score = 85;
-      } else if (partsNoTone.some(p => p.startsWith(qNoTone) || p.includes(' ' + qNoTone))) {
-        score = hasTone ? 55 : 80;
-      }
-      // 3. Khớp chuỗi con (nếu từ khóa dài hơn 1 ký tự)
-      else if (qLower.length > 1 && mLower.includes(qLower)) {
-        score = 60;
-      } else if (qNoTone.length > 1 && mNoTone.includes(qNoTone)) {
-        score = hasTone ? 35 : 50;
-      }
-
-      if (score > 0) {
-        if (hasTone && parts.some(p => p.includes(qLower))) score += 20; // Thưởng cực mạnh cho từ khớp đúng dấu thanh
-        if (data.t && /N5|N4/i.test(data.t)) score += 6;
-        if (w.length <= 3) score += 3;
-
-        seenWords.add(w);
-        words.push({ word: w, ...data, score });
-      }
-    }
-  }
-
-  words.sort((a, b) => b.score - a.score);
+  const words = searchJapaneseDictionary(clean, maxResults, true);
 
   // 2. Tra cứu chữ Hán (Kanji) theo âm Hán-Việt hoặc nghĩa
   const kanjiList = [];
@@ -6029,6 +6087,7 @@ function lookupVietnameseToJapanese(query, maxResults = 30) {
 if (typeof window !== 'undefined') {
   window.JP_DICTIONARY = JP_DICTIONARY;
   window.lookupJapaneseWord = lookupJapaneseWord;
+  window.searchJapaneseDictionary = searchJapaneseDictionary;
   window.setCustomDictionaryOverrides = setCustomDictionaryOverrides;
   window.getCustomDictionaryOverrides = getCustomDictionaryOverrides;
   window.removeVietnameseTones = removeVietnameseTones;
@@ -6040,6 +6099,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = { 
     JP_DICTIONARY, 
     lookupJapaneseWord, 
+    searchJapaneseDictionary,
     setCustomDictionaryOverrides,
     getCustomDictionaryOverrides,
     GRAMMAR_DEINFLECT_PATTERNS, 

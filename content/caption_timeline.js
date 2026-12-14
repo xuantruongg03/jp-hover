@@ -21,6 +21,7 @@ class CaptionTimeline {
   }
 
   async toggleScan() {
+    if (this.scanner || this.prepared) this.manualStop = this.scanKey;
     if (this.scanner) return this.scanner.cancel();
     if (this.prepared) {
       this.scans.delete(this.video);
@@ -29,15 +30,21 @@ class CaptionTimeline {
     }
     const v = this.overlay.findActiveVideo();
     this.sync(v);
+    if (this.scanner || this.prepared) return;
     if (!this.video || !AudioTranscriptScan.eligible(v) || v.seeking || v.duration - v.currentTime < 1) {
       return this.overlay.showError('Chọn video đã tải xong thông tin và còn ít nhất 1 giây. Livestream dùng chế độ nghe trực tiếp.');
     }
+    this.manualStop = null;
+    return this.startScan(new AudioTranscriptScan(this));
+  }
+
+  async startScan(scan) {
     this.busy = null;
     this.current = null;
     clearInterval(this.timer);
     this.overlay.clearSegment();
     this.active = true;
-    const scan = this.scanner = new AudioTranscriptScan(this);
+    this.scanner = scan;
     this.rows = scan.rows;
     this.timer = setInterval(() => this.tick(), 100);
     this.overlay.syncControlsUI();
@@ -49,7 +56,10 @@ class CaptionTimeline {
 
   endScan(prepared) {
     clearInterval(this.timer);
-    this.busy = null;
+    if (!prepared) {
+      this.busy = null;
+      this.retryAfter = Date.now() + 8000;
+    }
     this.scanner = null;
     this.prepared = prepared;
     if (prepared) this.scans.set(this.video, { key: this.scanKey, prepared });
@@ -89,13 +99,17 @@ class CaptionTimeline {
     clearInterval(this.timer);
     this.video?.removeEventListener('seeking', this.onSeek);
     if (this.enabledTrack?.mode === 'hidden') this.enabledTrack.mode = 'disabled';
+    if (this.enabledTarget?.mode === 'hidden') this.enabledTarget.mode = 'disabled';
     this.enabledTrack = null;
+    this.enabledTarget = null;
+    this.lastTargetCue = null;
     this.video = null;
     this.track = null;
     this.lastCue = null;
     this.firstRow = null;
     this.rows = null;
     this.busy = null;
+    this.translationSeconds = 0;
     if (this.active) {
       this.active = false;
       this.notifySource();
@@ -116,6 +130,10 @@ class CaptionTimeline {
     if (!this.video) {
       this.video = video;
       this.key = key;
+      if (this.session !== session) {
+        this.manualStop = null;
+        this.retryAfter = 0;
+      }
       this.session = session;
       this.direction = config.whisperDirection || 'ja-vi';
       video.addEventListener('seeking', this.onSeek);
@@ -124,9 +142,11 @@ class CaptionTimeline {
       this.scanKey = [video.currentSrc, location.pathname, location.search, this.direction,
         config.whisperBrowserTranslation, config.whisperBrowserModel].join('|');
       const cached = this.scans.get(video);
-      if (cached?.key === this.scanKey) return this.endScan(cached.prepared);
+      if (cached?.key === this.scanKey && (!cached.prepared.automatic || config.whisperUseTimeline !== false)) {
+        return this.endScan(cached.prepared);
+      }
     }
-    if (this.scanner || this.prepared) return;
+    if (this.prepared || (this.scanner && !this.scanner.automatic)) return;
     if (config.whisperUseTimeline === false || isPaused) return;
     const player = video.closest('#movie_player');
     if (!Number.isFinite(video.duration) || video.duration <= 0 || video.srcObject ||
@@ -134,8 +154,20 @@ class CaptionTimeline {
       if (this.active) this.stop();
       return;
     }
-    if (this.loadTrack()) return;
-    if (player && /(^|\.)youtube\.com$/.test(location.hostname)) this.loadTranscript();
+    if (this.loadTrack() || this.video !== video) return;
+    if (!player || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
+    this.loadTranscript();
+    if (this.active || this.video !== video || this.manualStop === this.scanKey ||
+        Date.now() < this.retryAfter || video.seeking || video.duration - video.currentTime < 1 ||
+        !AudioTranscriptScan.eligible(video)) return;
+    // Prefer timed text. When only buffered speech is available, switch from
+    // tab capture automatically once a complete audio packet covers the playhead.
+    const scan = new AudioTranscriptScan(this);
+    const packet = scan.packet(video.currentTime);
+    if (packet && packet.start <= video.currentTime + 0.05 && video.currentTime - packet.start < 11) {
+      scan.automatic = true;
+      this.startScan(scan);
+    }
   }
 
   accepts(language) {
@@ -144,9 +176,11 @@ class CaptionTimeline {
   }
 
   loadTrack() {
-    const tracks = Array.from(this.video.textTracks).filter(t =>
-      ['subtitles', 'captions'].includes(t.kind) && this.accepts(t.language.split('-')[0]));
-    const track = tracks.find(t => t.mode === 'showing') || tracks.find(t => t.mode === 'hidden') || tracks[0];
+    const available = Array.from(this.video.textTracks).filter(t => ['subtitles', 'captions'].includes(t.kind));
+    const tracks = available.filter(t => this.accepts(t.language.split('-')[0]));
+    const track = tracks.find(t => t.mode === 'showing') ||
+      (tracks.includes(this.track) && this.track.mode === 'hidden' && this.track) ||
+      tracks.find(t => t.mode === 'hidden') || tracks[0];
     if (this.track && track !== this.track) {
       this.stop();
       return true;
@@ -159,16 +193,46 @@ class CaptionTimeline {
     }
     const cues = track.cues;
     if (!cues?.length) {
-      if (this.rows && !this.firstRow) this.stop();
+      if (this.rows && !this.firstRow && !this.scanner) this.stop();
       return false;
     }
-    if (this.lastCue === cues[cues.length - 1] && this.rows) return true;
+    const language = track.language.split('-')[0];
+    const other = language === 'ja' ? 'vi' : 'ja';
+    const target = this.overlay.config.whisperShowTranslation !== false &&
+      available.find(t => t.language.split('-')[0] === other);
+    if (target && target.mode === 'disabled' && !this.enabledTarget) {
+      this.enabledTarget = target;
+      target.mode = 'hidden';
+    }
+    const paired = target?.cues;
+    const lastTarget = paired?.[paired.length - 1];
+    if (this.lastCue === cues[cues.length - 1] && this.lastTargetCue === lastTarget && this.rows) return true;
+    this.scanner?.cancel();
     this.lastCue = cues[cues.length - 1];
+    this.lastTargetCue = lastTarget;
+    const plainText = cue => (cue.text?.includes('<') ? cue.getCueAsHTML?.().textContent || cue.text : cue.text || '').trim();
     const rows = Array.from(cues, cue => ({
-      start: cue.startTime, end: cue.endTime,
-      text: (cue.text?.includes('<') ? cue.getCueAsHTML?.().textContent || cue.text : cue.text || '').trim()
+      start: cue.startTime, end: cue.endTime, text: plainText(cue)
     }));
-    this.use(rows, track.language.split('-')[0]);
+    // Prefer an aligned human subtitle over another inference or network call.
+    // Do not pair by index: intro titles and missing lines shift entire tracks.
+    let index = 0;
+    if (paired?.length) for (const row of rows) {
+      while (index < paired.length && paired[index].endTime <= row.start) index++;
+      let best = 0.6;
+      for (let i = index; i < paired.length && paired[i].startTime < row.end; i++) {
+        const cue = paired[i];
+        const overlap = Math.min(cue.endTime, row.end) - Math.max(cue.startTime, row.start);
+        const score = overlap / Math.max(row.end - row.start, cue.endTime - cue.startTime);
+        if (score < best) continue;
+        const text = plainText(cue);
+        if (text) {
+          row.result = { translatedText: text, provider: 'Phụ đề gốc' };
+          best = score;
+        }
+      }
+    }
+    this.use(rows, language);
     return true;
   }
 
@@ -204,9 +268,11 @@ class CaptionTimeline {
     const language = /[\u3040-\u30ff]/u.test(sample) ? 'ja'
       : /[ăâđêôơưạ-ỹ]/iu.test(sample) ? 'vi' : '';
     if (!this.accepts(language)) {
-      if (this.active) this.stop();
+      if (this.active && !this.scanner) this.stop();
       return;
     }
+    this.scanner?.cancel();
+    this.firstRow = first;
     this.use(rows, language);
   }
 
@@ -243,18 +309,26 @@ class CaptionTimeline {
       }
     }
     if (this.busy || this.overlay.config.whisperShowTranslation === false) return;
+    // If inference usually lasts longer than the current line has left,
+    // prepare the next line first. A pause or replay still fills any gaps.
+    const readyAt = this.video.paused ? now : now + this.translationSeconds * this.video.playbackRate;
+    let fallback;
     for (let i = current ? lo - 1 : lo; i < this.rows.length; i++) {
       const row = this.rows[i];
       if (row.start > now + 15) break;
-      if (!row.result && row.text.length <= 500) {
+      if (row.result || row.text.length > 500) continue;
+      if (row.end > readyAt) {
         this.translate(row);
-        break;
+        return;
       }
+      fallback ??= row;
     }
+    if (fallback) this.translate(fallback);
   }
 
   async translate(row) {
     this.busy = row;
+    const started = performance.now();
     try {
       const result = await chrome.runtime.sendMessage({
         action: 'LIVE_CAPTION_CUE', session: this.session, text: row.text, language: row.language || this.language
@@ -265,21 +339,33 @@ class CaptionTimeline {
     }
     if (this.busy !== row) return;
     this.busy = null;
+    if (row.result.translatedText && row.result.provider !== 'Từ điển') {
+      // Bound the influence of a cold download. Avoid a chain of missed
+      // subtitles after the model becomes ready.
+      const elapsed = Math.min(3, (performance.now() - started) / 1000);
+      this.translationSeconds = this.translationSeconds ? 0.65 * this.translationSeconds + 0.35 * elapsed : elapsed;
+    }
     if (this.overlay.isPaused && this.current === row) this.current = null;
     if (this.current === row && !this.overlay.isPaused && !this.video.seeking &&
-        this.video.currentTime >= row.start && this.video.currentTime < row.end) this.display(row);
+        this.video.currentTime >= row.start && this.video.currentTime < row.end) {
+      this.display(row);
+    } else if (row.segment && row.result.translatedText) {
+      this.overlay.updateHistoryTranslation(row.segment, row.result);
+    }
   }
 
   display(row) {
     const ja = (row.language || this.language) === 'ja';
     const result = row.result || {};
     const translated = result.translatedText || '';
-    const pending = !row.result && row.text.length <= 500 && this.overlay.config.whisperShowTranslation !== false;
-    this.overlay.renderSegment({
+    const segment = {
       session: this.session, direction: ja ? 'ja-vi' : 'vi-ja', sourceText: row.text,
+      mediaKey: this.scanKey, start: row.start, end: row.end,
       capturedAt: Date.now(), japaneseText: ja ? row.text : translated,
       vietnameseText: ja ? translated : row.text, translatedText: translated,
       translationProvider: result.provider, warning: result.warning
-    }, !pending);
+    };
+    if (!row.result) row.segment = segment;
+    this.overlay.renderSegment(segment);
   }
 }
