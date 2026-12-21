@@ -58,6 +58,7 @@ const JP_DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.D
     whisperBrowserDevice: 'auto',
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
+    whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
     whisperDirection: 'ja-vi',

@@ -66,6 +66,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const browserDevice = document.getElementById('whisper-browser-device');
   const browserTranslation = document.getElementById('whisper-browser-translation');
   const optWhisperTimeline = document.getElementById('opt-whisper-timeline');
+  const optPreloadTranslation = document.getElementById('opt-whisper-preload');
   const packButton = document.getElementById('btn-whisper-pack');
   const packStatus = document.getElementById('whisper-pack-status');
   let packRequest = 0;
@@ -230,6 +231,7 @@ document.addEventListener('DOMContentLoaded', () => {
     whisperBrowserDevice: 'auto',
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
+    whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
     whisperDirection: 'ja-vi',
@@ -361,6 +363,7 @@ document.addEventListener('DOMContentLoaded', () => {
     browserModel.value = currentSettings.whisperBrowserModel;
     browserDevice.value = currentSettings.whisperBrowserDevice;
     browserTranslation.value = currentSettings.whisperBrowserTranslation;
+    optPreloadTranslation.checked = currentSettings.whisperPreloadTranslation === true;
     optWhisperTimeline.checked = currentSettings.whisperUseTimeline !== false;
     if (whisperEndpointInput) whisperEndpointInput.value = currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions';
     if (whisperModelInput) whisperModelInput.value = currentSettings.whisperModel !== undefined ? currentSettings.whisperModel : 'Systran/faster-whisper-small';
@@ -428,6 +431,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function syncWhisperOptions() {
     const browser = selectWhisperPreset.value === 'browser';
+    const sense = browser && browserModel.value === 'sense-ja';
+    const fixed = sense || (browser && browserTranslation.value === 'phrases');
+    if (fixed) selectWhisperDirection.value = 'ja-vi';
+    const japanese = selectWhisperDirection.value === 'ja-vi';
+    browserTranslation.querySelector('[value="phrases"]').disabled = !japanese;
+    document.getElementById('phrases-note').hidden = browserTranslation.value !== 'phrases';
+    selectWhisperDirection.disabled = fixed;
+    document.getElementById('local-models').href = 'models.html#' + browserModel.value;
+    browserDevice.closest('.anki-field').hidden = sense || browserModel.value.startsWith('short-');
     const local = browser && browserTranslation.value === 'local';
     btnTestWhisper.hidden = browser;
     document.getElementById('whisper-server-options').hidden = browser;
@@ -795,6 +807,7 @@ document.addEventListener('DOMContentLoaded', () => {
       whisperBrowserDevice: browserDevice.value,
       whisperBrowserTranslation: browserTranslation.value,
       whisperUseTimeline: optWhisperTimeline.checked,
+      whisperPreloadTranslation: optPreloadTranslation.checked,
       whisperEndpoint: whisperEndpointInput ? whisperEndpointInput.value.trim() : (currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions'),
       whisperModel: whisperModelInput ? whisperModelInput.value.trim() : (currentSettings.whisperModel || ''),
       whisperDirection: selectWhisperDirection ? selectWhisperDirection.value : (currentSettings.whisperDirection || 'ja-vi'),
@@ -817,6 +830,7 @@ document.addEventListener('DOMContentLoaded', () => {
           whisperBrowserDevice: currentSettings.whisperBrowserDevice,
           whisperBrowserTranslation: currentSettings.whisperBrowserTranslation,
           whisperUseTimeline: currentSettings.whisperUseTimeline,
+          whisperPreloadTranslation: currentSettings.whisperPreloadTranslation,
           whisperEndpoint: currentSettings.whisperEndpoint,
           whisperModel: currentSettings.whisperModel,
           whisperDirection: currentSettings.whisperDirection,
@@ -857,7 +871,7 @@ document.addEventListener('DOMContentLoaded', () => {
     optReading, optKatakana, optRomaji, optHanviet, optMeaning, optKanjiBreakdown, optOnKunRule,
     optPitchAccent, optVisualHighlight, optSelectionTranslate, optOnlineFallback, optAutoAudio,
     optSubtitleHover, optAutoPauseHover, optAnkiEnabled,
-    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline,
+    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline, optPreloadTranslation,
     optShowAnkiBtn, optShowCopyBtn, optShowLookupBtn, optShowPinBtn
   ].forEach(cb => {
     if (cb) cb.addEventListener('change', saveSettings);
@@ -914,6 +928,7 @@ document.addEventListener('DOMContentLoaded', () => {
             whisperBrowserDevice: currentSettings.whisperBrowserDevice,
             whisperBrowserTranslation: currentSettings.whisperBrowserTranslation,
             whisperUseTimeline: currentSettings.whisperUseTimeline,
+            whisperPreloadTranslation: currentSettings.whisperPreloadTranslation,
             whisperEndpoint: currentSettings.whisperEndpoint,
             whisperModel: currentSettings.whisperModel,
             whisperDirection: currentSettings.whisperDirection,

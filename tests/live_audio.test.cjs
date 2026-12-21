@@ -15,7 +15,7 @@ test('a single audio pass ends at the earlier of video end and one hour from the
   assert.equal(new Scan(timeline).end, 2200);
 });
 
-async function capture(whisperUseTimeline = false) {
+async function capture(whisperUseTimeline = false, loading, config = {}) {
   let listener;
   const node = { connect() {}, disconnect() {}, gain: {} };
   const messages = [], jobs = [];
@@ -35,7 +35,8 @@ async function capture(whisperUseTimeline = false) {
     close() {}
   }
   class BrowserCaption {
-    async load() { loads++; }
+    async load() { loads++; if (loading) await loading; }
+    warmChrome() {}
     prepareTranslation() { warmups++; }
     transcribe(pcm) { return new Promise(resolve => jobs.push({ pcm, resolve })); }
     close() {}
@@ -47,7 +48,7 @@ async function capture(whisperUseTimeline = false) {
   });
   const send = (action, payload = {}) => new Promise(resolve =>
     listener({ target: 'offscreen', action, ...payload }, {}, resolve));
-  const res = await send('OFFSCREEN_START_CAPTURE', { config: { whisperPreset: 'browser', whisperDirection: 'ja-vi', whisperUseTimeline } });
+  const res = await send('OFFSCREEN_START_CAPTURE', { config: { whisperPreset: 'browser', whisperDirection: 'ja-vi', whisperUseTimeline, ...config } });
   assert.equal(res.success, true);
   function audio(ms, amplitude) {
     const frame = new Float32Array(160).fill(amplitude);
@@ -77,38 +78,38 @@ test('timed subtitles can start without speech models, switching to audio loads 
   assert.equal(direct.loads(), 1);
 });
 
-test('speech warms translation once, cuts at 300 ms silence and 2.6 s continuous speech', async () => {
+test('speech warms translation once, cuts at 180 ms silence and 2.4 s continuous speech', async () => {
   const { audio, jobs, warmups } = await capture();
   audio(700, 0.3);
-  audio(290, 0);
+  audio(170, 0);
   assert.equal(jobs.length, 0);
   audio(10, 0);
-  assert.equal(jobs[0].pcm.length, 16000);
+  assert.equal(jobs[0].pcm.length, 14080);
   jobs[0].resolve({ text: 'はい' });
   await new Promise(resolve => setImmediate(resolve));
-  audio(2600, 0.2);
-  assert.equal(jobs[1].pcm.length, 41600);
+  audio(2400, 0.2);
+  assert.equal(jobs[1].pcm.length, 38400);
   assert.equal(warmups(), 1);
 });
 
-test('live speech cuts at 2 seconds after two fast results and backs off on a slow pass', async () => {
+test('live speech cuts at 1.8 seconds after two fast results and backs off on a slow pass', async () => {
   const { audio, jobs, advance } = await capture();
   for (const elapsed of [800, 550, 1800]) {
-    audio(jobs.length === 2 ? 2000 : 2600, 0.2);
+    audio(jobs.length === 2 ? 1800 : 2400, 0.2);
     advance(elapsed);
     jobs.at(-1).resolve({ text: 'こんにちは' });
     await new Promise(resolve => setImmediate(resolve));
   }
-  assert.deepEqual(jobs.map(job => job.pcm.length), [41600, 41600, 32000]);
+  assert.deepEqual(jobs.map(job => job.pcm.length), [38400, 38400, 28800]);
   audio(2000, 0.3);
   assert.equal(jobs.length, 3);
-  audio(600, 0.3);
-  assert.equal(jobs[3].pcm.length, 41600);
+  audio(400, 0.3);
+  assert.equal(jobs[3].pcm.length, 38400);
 });
 
 test('a busy worker keeps the newest batch and changing the media clock invalidates old results', async () => {
   const { send, jobs, audio, results } = await capture();
-  for (const level of [0.1, 0.2, 0.3, 0.4]) audio(2600, level);
+  for (const level of [0.1, 0.2, 0.3, 0.4]) audio(2400, level);
   assert.equal(jobs.length, 1);
   jobs[0].resolve({ text: 'こんにちは' });
   await new Promise(resolve => setImmediate(resolve));
@@ -121,6 +122,173 @@ test('a busy worker keeps the newest batch and changing the media clock invalida
   assert.equal(jobs.length, 2);
   assert.deepEqual(results().map(m => m.text), ['こんにちは']);
   await send('OFFSCREEN_TIMELINE', { active: false });
-  audio(2600, 0.1);
+  audio(2400, 0.1);
   assert.equal(jobs.length, 3);
+});
+
+test('startup retains recent PCM and counts queue time but discards stale cold-start audio', async () => {
+  for (const wait of [900, 3000]) {
+    let ready;
+    const { audio, jobs, advance, results } = await capture(false, new Promise(r => { ready = r; }));
+    audio(650, 0.2);
+    advance(180);
+    audio(180, 0);
+    assert.equal(jobs.length, 0);
+    advance(wait);
+    ready();
+    await new Promise(resolve => setImmediate(resolve));
+    if (wait > 2500) {
+      assert.equal(jobs.length, 0);
+      continue;
+    }
+    assert.equal(jobs.length, 1);
+    advance(250);
+    jobs[0].resolve({ text: 'こんにちは' });
+    await new Promise(resolve => setImmediate(resolve));
+    const [result] = results();
+    assert.equal(result.latencyMs, 250);
+    assert.equal(result.capturedAt - result.speechEndedAt, 180);
+    assert.equal(result.queueMs, wait);
+  }
+});
+
+test('short speech tolerates hesitation and never cuts on pre-roll alone', async () => {
+  const { audio, jobs } = await capture();
+  audio(500, 0);
+  audio(210, 0.3);
+  audio(200, 0);
+  assert.equal(jobs.length, 0);
+  audio(310, 0.2);
+  audio(180, 0);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].pcm.length, (280 + 210 + 200 + 310 + 180) * 16);
+});
+
+test('pause, direction change and stop each invalidate in-flight audio and pending clips', async () => {
+  for (const [action, payload] of [
+    ['OFFSCREEN_SET_PAUSED', { paused: true }],
+    ['OFFSCREEN_UPDATE_CONFIG', { config: { whisperDirection: 'vi-ja' } }],
+    ['OFFSCREEN_STOP_CAPTURE', {}]
+  ]) {
+    const { audio, send, jobs, results } = await capture();
+    audio(4800, 0.2);
+    await send(action, payload);
+    jobs[0].resolve({ text: '古い' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(jobs.length, 1);
+    assert.equal(results().length, 0);
+  }
+});
+
+test('buffered audio flushes a tail at the playhead and exits promptly once playback outruns it', async () => {
+  const Scan = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../content/audio_scan.js'), 'utf8') +
+    '\nAudioTranscriptScan', { AbortController, Blob, location: { hostname: 'www.youtube.com' } });
+  const video = { currentTime: 0, isConnected: true, duration: 90, currentSrc: 'blob:x', closest() {} };
+  const scan = new Scan({ video, overlay: { config: {} } });
+  const events = [];
+  scan.packet = () => ({ start: 0, header: new ArrayBuffer(2), bytes: new ArrayBuffer(100) });
+  scan.decoder = { decodeAudioData: async () => ({ duration: 2 }) };
+  scan.consume = async () => { scan.cursor = 2; scan.samples = 8000; video.currentTime = 1.6; };
+  scan.flush = async () => { events.push('flush'); scan.samples = 0; };
+  scan.wait = async ms => {
+    events.push(ms);
+    assert.ok(events.length < 4);
+    video.currentTime = 2.5;
+  };
+  scan.unavailable = () => events.push('live');
+  await scan.readBuffered();
+  assert.deepEqual(events, ['flush', 100, 'live']);
+});
+
+test('preload is opt-in and does not start M2M100 for online, disabled or timed-only sessions', async () => {
+  for (const extra of [{}, { whisperBrowserTranslation: 'online' }, { whisperBrowserTranslation: 'phrases' }, { whisperShowTranslation: false }]) {
+    const config = { whisperPreloadTranslation: true, ...extra };
+    const live = await capture(false, null, config);
+    const expected = Object.keys(extra).length ? 0 : 1;
+    assert.equal(live.warmups(), expected);
+    live.audio(500, 0.3);
+    assert.equal(live.warmups(), expected);
+    const timed = await capture(true, null, config);
+    await timed.send('OFFSCREEN_TIMELINE', { active: true });
+    timed.expire();
+    assert.equal(timed.warmups(), 0);
+  }
+  const live = await capture();
+  assert.equal(live.warmups(), 0);
+  await live.send('OFFSCREEN_UPDATE_CONFIG', { config: { whisperPreloadTranslation: true } });
+  assert.equal(live.warmups(), 1);
+});
+
+for (const sampleRate of [44100, 48000]) {
+  test('the worklet preserves 16 kHz sample counts across block boundaries at ' + sampleRate + ' Hz', () => {
+    const frames = [];
+    let Processor;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../offscreen/vad_processor.js'), 'utf8'), {
+      sampleRate,
+      AudioWorkletProcessor: class {
+        port = { postMessage: samples => frames.push(samples) };
+      },
+      registerProcessor(name, ctor) { Processor = ctor; }
+    });
+    const node = new Processor();
+    for (let i = 0; i < sampleRate; i += 128) {
+      const count = Math.min(128, sampleRate - i);
+      node.process([[new Float32Array(count).fill(0.6), new Float32Array(count).fill(0.2)]]);
+    }
+    assert.equal(frames.length, 50);
+    const mono = frames.map(frame => ZynoAudioUtils.downsampleFloat32(frame, sampleRate));
+    assert.ok(mono.every(frame => frame.length === 320 && Math.abs(frame[0] - 0.4) < 1e-6));
+    assert.equal(ZynoAudioUtils.concatFloat32Arrays(mono).length, 16000);
+  });
+}
+
+test('SenseVoice keeps a soft Japanese ending and releases after the pause', async () => {
+  const { audio, jobs } = await capture(false, null, { whisperBrowserModel: 'sense-ja' });
+  audio(300, 0.004);
+  audio(700, 0.08);
+  audio(360, 0.004);
+  audio(210, 0);
+  assert.equal(jobs.length, 0);
+  audio(10, 0);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].pcm.length, 16 * (280 + 700 + 360 + 220));
+});
+
+test('SenseVoice preserves a hesitation after a short opening word', async () => {
+  const { audio, jobs } = await capture(false, null, { whisperBrowserModel: 'sense-ja' });
+  audio(450, 0.09);
+  audio(500, 0);
+  assert.equal(jobs.length, 0);
+  audio(650, 0.14);
+  audio(220, 0);
+  assert.equal(jobs.length, 1);
+});
+
+test('read-ahead keeps quiet consonants across packets without moving the cue to the start of the pre-roll', async () => {
+  const requests = [];
+  const Scan = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../content/audio_scan.js'), 'utf8') +
+    '\nAudioTranscriptScan', {
+      AbortController, btoa, ZynoAudioUtils, location: { hostname: 'www.youtube.com' },
+      chrome: { runtime: { async sendMessage(msg) {
+        requests.push(Buffer.from(msg.pcm, 'base64'));
+        return { text: '昨日', language: 'ja' };
+      } } }
+    });
+  const scan = new Scan({
+    video: { currentTime: 0, duration: 60, paused: true },
+    overlay: { config: { whisperBrowserModel: 'sense-ja' }, syncControlsUI() {} },
+    direction: 'ja-vi', tick() {}
+  });
+  const packet = pcm => ({ getChannelData: () => pcm, numberOfChannels: 1 });
+  const first = new Float32Array(16640);
+  first.fill(0.005, 16000);
+  await scan.consume(packet(first), 0);
+  const second = new Float32Array(16000);
+  second.fill(0.1, 0, 8000);
+  await scan.consume(packet(second), 1.04);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].length, (4480 + 8000 + 5760) * 2);
+  assert.equal(requests[0].readInt16LE((4480 - 640) * 2), 164);
+  assert.equal(scan.rows[0].start, 1);
+  assert.ok(Math.abs(scan.rows[0].end - 1.86) < 0.00001);
 });

@@ -10,6 +10,8 @@ class AudioTranscriptScan {
     this.end = Math.min(this.video.duration, this.start + 3600);
     this.rows = [];
     this.frames = [];
+    this.preRoll = [];
+    this.sense = timeline.overlay.config.whisperBrowserModel === 'sense-ja';
     this.samples = this.quiet = 0;
     this.threshold = Math.max(0.003, Number(timeline.overlay.config.whisperSilenceThreshold) || 0.012);
     this.abort = new AbortController();
@@ -70,7 +72,6 @@ class AudioTranscriptScan {
 
   async readBuffered() {
     let previousStart;
-    let waitingSince = Date.now();
     while (!this.done && this.cursor < this.end - 0.05) {
       if (!this.video.isConnected || this.video.currentSrc !== this.source || !AudioTranscriptScan.eligible(this.video)) {
         return this.cancel();
@@ -81,10 +82,13 @@ class AudioTranscriptScan {
       const at = Math.max(this.cursor, now);
       const packet = this.packet(at);
       if (!packet || packet.start === previousStart || packet.start > at + 1) {
-        if (previousStart === undefined || (Date.now() - waitingSince > 8000 && now >= this.cursor - 0.25)) {
-          return this.unavailable();
-        }
-        await this.wait(400);
+        if (previousStart === undefined) return this.unavailable();
+        // Do not hold the last words indefinitely at a packet boundary.
+        // Use media time so pausing or buffering never times out a scan.
+        if (this.samples && now >= this.cursor - 0.5) await this.flush();
+        if (this.done) return;
+        if (now >= this.cursor + 0.5) return this.unavailable();
+        await this.wait(now >= this.cursor - 1 ? 100 : 400);
         continue;
       }
       const data = await new Blob([packet.header, packet.bytes]).arrayBuffer();
@@ -93,11 +97,11 @@ class AudioTranscriptScan {
       if (packet.start + audio.duration < at - 0.2) return this.unavailable();
       if (packet.start > this.cursor + 0.25) {
         await this.flush();
+        this.preRoll.length = 0;
         this.cursor = packet.start;
       }
       await this.consume(audio, packet.start);
       previousStart = packet.start;
-      waitingSince = Date.now();
     }
   }
 
@@ -113,12 +117,29 @@ class AudioTranscriptScan {
         for (let j = 0; j < frame.length; j++) frame[j] = (frame[j] + right[i + j]) / 2;
       }
       this.cursor = start + (i + frame.length) / 16000;
-      const voice = ZynoAudioUtils.computeRms(frame) >= this.threshold;
-      if (!this.samples && !voice) continue;
-      if (!this.samples) this.speechStart = Math.max(this.start, start + i / 16000 - 0.06);
+      const rms = ZynoAudioUtils.computeRms(frame);
+      const release = this.sense ? this.threshold * 0.23 : this.threshold;
+      if (!this.samples) {
+        if (rms < this.threshold) {
+          // Keep weak initial consonants, even across contiguous packets.
+          this.preRoll.push({ frame, rms });
+          if (this.preRoll.length > 14) this.preRoll.shift();
+          continue;
+        }
+        // The recognizer gets up to 280 ms of context. The visible cue starts
+        // with the voice, not with the start of that context.
+        let lead = 0;
+        for (let j = this.preRoll.length - 1; j >= 0 && lead < 960; j--) {
+          if (this.preRoll[j].rms < this.threshold * 0.25) break;
+          lead += this.preRoll[j].frame.length;
+        }
+        this.speechStart = Math.max(this.start, start + (i - lead) / 16000);
+        for (const entry of this.preRoll) this.frames.push(entry.frame);
+        this.preRoll.length = 0;
+      }
       this.frames.push(frame);
       this.samples += frame.length;
-      this.quiet = voice ? 0 : this.quiet + frame.length;
+      this.quiet = rms >= release ? 0 : this.quiet + frame.length;
       if (this.quiet >= 5600 || this.samples >= 64000) await this.flush();
     }
   }
@@ -143,7 +164,7 @@ class AudioTranscriptScan {
     do {
       if (!this.video.paused && this.video.currentTime > end + 0.2) return;
       result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm });
-      if (result?.retry) await this.wait(750);
+      if (result?.retry) await this.wait(150);
       if (this.done) return;
     } while (result?.retry);
     if (!result || result.cancelled || result.error) throw new Error(result?.error || 'Phiên nhận diện đã dừng.');
@@ -171,6 +192,7 @@ class AudioTranscriptScan {
     this.abort.abort();
     clearTimeout(this.timeout);
     this.wake?.();
+    this.preRoll.length = 0;
     this.frames.length = 0;
     this.timeline.endScan(null);
     if (message && !this.automatic && this.timeline.overlay.isActive) this.timeline.overlay.showError(message);

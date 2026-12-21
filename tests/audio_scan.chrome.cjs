@@ -4,7 +4,8 @@ const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 (async () => {
   const ctx = await chromium.launchPersistentContext('', {
-    channel: 'chrome', headless: true, ignoreDefaultArgs: ['--disable-extensions'],
+    ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: 'chrome' }),
+    headless: true, ignoreDefaultArgs: ['--disable-extensions'],
     args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-extension-debugging']
   });
   try {

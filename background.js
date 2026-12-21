@@ -4,7 +4,7 @@
 try {
   importScripts('constant.js');
 } catch (e) {}
-if (typeof importScripts === 'function') importScripts('utils/lexicon.js');
+if (typeof importScripts === 'function') importScripts('utils/lexicon.js', 'utils/phrase_translation.js');
 const lookupOffline = globalThis.JpLexicon?.createReader();
 
 const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFAULT_SETTINGS)
@@ -53,6 +53,7 @@ const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFA
     whisperBrowserDevice: 'auto',
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
+    whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
     whisperDirection: 'ja-vi',
@@ -80,7 +81,7 @@ const liveCaptionState = {
   scanning: false,
   prepared: false,
   segmentSeq: 0,
-  lastDelivered: 0,
+  invalidThrough: 0,
   config: null
 };
 
@@ -212,6 +213,11 @@ async function stopLiveCaption(error = '') {
   return { success: true, state: getLiveCaptionSnapshot() };
 }
 
+function japaneseOnly(config) {
+  return config.whisperPreset === 'browser' &&
+    (config.whisperBrowserModel === 'sense-ja' || config.whisperBrowserTranslation === 'phrases');
+}
+
 async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !tab.id) {
@@ -235,6 +241,7 @@ async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
     whisperBrowserDevice: savedSettings.whisperBrowserDevice || 'auto',
     whisperBrowserTranslation: savedSettings.whisperBrowserTranslation || 'local',
     whisperUseTimeline: savedSettings.whisperUseTimeline !== false,
+    whisperPreloadTranslation: savedSettings.whisperPreloadTranslation === true,
     whisperEndpoint: savedSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: savedSettings.whisperModel || 'Systran/faster-whisper-small',
     whisperDirection: savedSettings.whisperDirection || 'ja-vi',
@@ -248,6 +255,9 @@ async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
   };
 
   try {
+    if (japaneseOnly(config)) {
+      config.whisperDirection = 'ja-vi';
+    }
     const streamId = await getTabCaptureStreamId(tab.id);
     await ensureOffscreenDocument();
 
@@ -277,7 +287,7 @@ async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
     liveCaptionState.timeline = false;
     liveCaptionState.translationStatus = '';
     LIVE_TRANSLATION_CACHE.clear();
-    liveCaptionState.lastDelivered = 0;
+    liveCaptionState.invalidThrough = 0;
     liveCaptionState.config = config;
 
     broadcastLiveCaptionState();
@@ -554,19 +564,45 @@ function resolveLiveCaptionLanguages(text, detectedLanguage, directionSetting) {
   return { sourceLang: 'ja', targetLang: 'vi' };
 }
 
-async function translateLiveCaptionText(text, sourceLang, targetLang, config = {}) {
+// Only use a whole, unambiguous dictionary entry when the full translator
+// is unavailable. Do not treat a bag of word glosses as a translation.
+async function standaloneGloss(text) {
+  const word = text.normalize('NFKC').replace(/[。.!！]+$/u, '');
+  if (!lookupOffline || !/^[ァ-ヿー一-龯]{2,24}$/u.test(word)) return '';
+  const rows = (await lookupOffline([word])).filter(row => row[0] === word);
+  if (rows.length !== 1 || rows[0][3] !== 'n') return '';
+  const glosses = JpLexicon.glosses(rows[0][2]);
+  return glosses.length === 1 ? glosses[0] : '';
+}
+
+async function translateLiveCaptionText(text, sourceLang, targetLang, config = {}, live) {
   const clean = String(text || '').trim();
   if (!clean) return { translatedText: '', provider: '' };
 
   if (config.whisperPreset === 'browser' && config.whisperBrowserTranslation !== 'online') {
-    const cacheKey = `local:${sourceLang}->${targetLang}:${clean}`;
+    const phrasesOnly = config.whisperBrowserTranslation === 'phrases';
+    const cacheKey = `${phrasesOnly ? 'phrases' : 'local'}:${sourceLang}->${targetLang}:${clean}`;
     if (LIVE_TRANSLATION_CACHE.has(cacheKey)) return LIVE_TRANSLATION_CACHE.get(cacheKey);
     const session = liveCaptionState.startedAt;
     try {
+      const jaVi = sourceLang === 'ja' && targetLang === 'vi';
+      const phrase = jaVi && globalThis.translatePhrase?.(clean);
+      if (phrase) {
+        const out = { translatedText: phrase, provider: 'Mẫu câu' };
+        setLiveTranslationCache(cacheKey, out);
+        return out;
+      }
       const result = await chrome.runtime.sendMessage({
         target: 'offscreen', action: 'OFFSCREEN_TRANSLATE',
-        text: clean, sourceLang, targetLang
+        text: clean, sourceLang, targetLang, live, phrasesOnly
       });
+      if (jaVi && (result?.error || result?.empty)) {
+        const gloss = await standaloneGloss(clean);
+        if (gloss) return { translatedText: gloss, provider: 'Từ điển' };
+      }
+      if (phrasesOnly && !result?.translatedText) {
+        return { warning: 'Ngoài phạm vi mẫu câu. Chọn dịch tự động để dịch câu tự do.' };
+      }
       if (result?.skipped) return result;
       if (result?.empty) return { translatedText: '', provider: '' };
       if (result?.lineError) return { warning: 'Không dịch được câu này. Đang tiếp tục với câu sau.' };
@@ -805,7 +841,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       state.prepared = msg.active === true && msg.prepared === true;
       state.timeline = msg.active === true && (cfg.whisperUseTimeline !== false || state.scanning || state.prepared);
       state.timelineDocument = sender.documentId;
-      state.lastDelivered = state.segmentSeq;
+      state.invalidThrough = state.segmentSeq;
       state.lastError = '';
       chrome.runtime.sendMessage({
         target: 'offscreen', action: 'OFFSCREEN_TIMELINE', active: state.timeline, scanning: state.scanning
@@ -834,7 +870,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.action === 'LIVE_CAPTION_SET_PAUSED') {
     const nextPaused = Boolean(msg.paused);
     liveCaptionState.paused = nextPaused;
-    if (nextPaused) liveCaptionState.lastDelivered = liveCaptionState.segmentSeq;
+    if (nextPaused) liveCaptionState.invalidThrough = liveCaptionState.segmentSeq;
     chrome.runtime.sendMessage({
       target: 'offscreen',
       action: 'OFFSCREEN_SET_PAUSED',
@@ -852,9 +888,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       for (const key of ['whisperPreset', 'whisperBrowserModel', 'whisperBrowserDevice', 'whisperEndpoint', 'whisperModel']) {
         nextCfg[key] = liveCaptionState.config[key];
       }
+      if (japaneseOnly(nextCfg)) nextCfg.whisperDirection = 'ja-vi';
       if (['whisperDirection', 'whisperShowTranslation', 'whisperBrowserTranslation'].some(
         key => nextCfg[key] !== liveCaptionState.config[key])) {
-        liveCaptionState.lastDelivered = liveCaptionState.segmentSeq;
+        liveCaptionState.invalidThrough = liveCaptionState.segmentSeq;
         liveCaptionState.lastError = '';
         liveCaptionState.translationStatus = '';
       }
@@ -920,6 +957,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
 
+  if (msg.action === 'OFFSCREEN_TRANSLATION_PARTIAL') {
+    const state = liveCaptionState;
+    if (state.active && !state.paused && !state.timeline && state.startedAt === msg.session &&
+        msg.id === state.segmentSeq && msg.id > state.invalidThrough && state.config.whisperShowTranslation !== false) {
+      chrome.tabs.sendMessage(state.tabId, {
+        action: 'LIVE_CAPTION_PARTIAL', session: msg.session, id: msg.id, text: msg.text
+      }).catch(() => {});
+    }
+    return false;
+  }
+
   if (msg.action === 'OFFSCREEN_TRANSCRIPTION_RESULT') {
     if (!liveCaptionState.active || !liveCaptionState.tabId || liveCaptionState.paused || liveCaptionState.timeline) return false;
     (async () => {
@@ -950,8 +998,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         detectedLanguage: msg.detectedLanguage || '',
         durationMs: msg.durationMs || 0,
         latencyMs: msg.latencyMs || 0,
+        speechEndedAt: msg.speechEndedAt,
+        queueMs: msg.queueMs || 0,
         capturedAt: msg.capturedAt || Date.now()
       };
+      const translationStart = Date.now();
       if (preview) {
         chrome.tabs.sendMessage(targetTabId, {
           action: 'LIVE_CAPTION_SUBTITLE',
@@ -963,7 +1014,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }).catch(() => {});
       }
       if (cfg.whisperShowTranslation !== false) {
-        const tr = await translateLiveCaptionText(cleanText, sourceLang, targetLang, cfg);
+        const tr = await translateLiveCaptionText(cleanText, sourceLang, targetLang, cfg, { session, id: seq });
         if (tr.skipped) return;
         translatedText = tr.translatedText || '';
         translationProvider = tr.provider || '';
@@ -971,15 +1022,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       if (!liveCaptionState.active || liveCaptionState.paused || liveCaptionState.tabId !== targetTabId ||
-          liveCaptionState.startedAt !== session || seq <= liveCaptionState.lastDelivered) return;
-      liveCaptionState.lastDelivered = seq;
-      const changed = liveCaptionState.lastError !== warning;
-      liveCaptionState.lastError = warning;
-      if (changed) broadcastLiveCaptionState();
+          liveCaptionState.startedAt !== session || seq <= liveCaptionState.invalidThrough) return;
+      // A cache hit can finish before a previous inference. Keep the older
+      // translation for history without changing the current line or warning.
+      if (seq === liveCaptionState.segmentSeq && liveCaptionState.lastError !== warning) {
+        liveCaptionState.lastError = warning;
+        broadcastLiveCaptionState();
+      }
 
       const segment = {
         ...baseSegment,
         update: preview,
+        translationMs: preview ? Date.now() - translationStart : 0,
         warning,
         translatedText,
         japaneseText: sourceLang === 'ja' ? cleanText : (targetLang === 'ja' ? translatedText : ''),

@@ -1,0 +1,114 @@
+// A deliberately small, fully local grammar for common learning situations.
+// Match the entire utterance. Never display a translated prefix as a full line.
+(() => {
+  const times = new Map(Object.entries({
+    昨日: 'hôm qua', 今日: 'hôm nay', 今朝: 'sáng nay', 今晩: 'tối nay', 今夜: 'tối nay',
+    明日: 'ngày mai', 明後日: 'ngày kia', 毎日: 'mỗi ngày', 毎朝: 'mỗi sáng', 毎晩: 'mỗi tối',
+    来週: 'tuần sau', 先週: 'tuần trước', 来年: 'năm sau', 今: 'bây giờ', いつ: 'khi nào'
+  }));
+  const places = new Map(Object.entries({
+    ここ: 'đây', そこ: 'đó', あそこ: 'đằng kia', どこ: 'đâu', 何処: 'đâu',
+    うち: 'nhà', 家: 'nhà', 駅: 'nhà ga', 学校: 'trường', 会社: 'công ty', 大学: 'trường đại học',
+    日本: 'Nhật Bản', ベトナム: 'Việt Nam', 東京: 'Tokyo', 大阪: 'Osaka', 京都: 'Kyoto',
+    空港: 'sân bay', 図書館: 'thư viện', 病院: 'bệnh viện', スーパー: 'siêu thị',
+    コンビニ: 'cửa hàng tiện lợi', ホテル: 'khách sạn', 公園: 'công viên', 店: 'cửa hàng'
+  }));
+  const objects = new Map(Object.entries({
+    何: 'gì', なに: 'gì', これ: 'cái này', それ: 'cái đó', あれ: 'cái kia',
+    水: 'nước', お水: 'nước', お茶: 'trà', コーヒー: 'cà phê', 牛乳: 'sữa', パン: 'bánh mì',
+    朝ご飯: 'bữa sáng', 昼ご飯: 'bữa trưa', 晩ご飯: 'bữa tối', ご飯: 'cơm', ごはん: 'cơm',
+    寿司: 'sushi', お寿司: 'sushi', ラーメン: 'mì ramen', 本: 'sách', 映画: 'phim',
+    新聞: 'báo', 音楽: 'nhạc', 写真: 'ảnh', 切符: 'vé', 日本語: 'tiếng Nhật', 英語: 'tiếng Anh',
+    ベトナム語: 'tiếng Việt', 漢字: 'chữ Hán', ひらがな: 'hiragana', カタカナ: 'katakana'
+  }));
+  const adjectives = new Map(Object.entries({
+    楽し: 'vui', 面白: 'thú vị', おもしろ: 'thú vị', 美味し: 'ngon', おいし: 'ngon',
+    嬉し: 'vui mừng', 忙し: 'bận', 難し: 'khó', 優し: 'dịu dàng', 暑: 'nóng', 寒: 'lạnh',
+    安: 'rẻ', かわい: 'dễ thương', 美し: 'đẹp', すご: 'tuyệt', 怖: 'đáng sợ', 悲し: 'buồn'
+  }));
+  const verbs = new Map(Object.entries({
+    食べ: 'ăn', 飲み: 'uống', 買い: 'mua', 読み: 'đọc', 書き: 'viết', 見: 'xem',
+    聞き: 'nghe', 撮り: 'chụp', 勉強し: 'học', 練習し: 'luyện tập', 話し: 'nói',
+    行き: 'đi', いき: 'đi', 帰り: 'về', 来: 'đến'
+  }));
+  const forms = new Map(Object.entries({
+    ます: '', ました: 'đã ', ません: 'không ', ませんでした: 'đã không ',
+    たいです: 'muốn ', たくないです: 'không muốn ', ましょう: 'chúng ta hãy '
+  }));
+  const ongoing = new Map(Object.entries({
+    食べて: 'ăn', 飲んで: 'uống', 買って: 'mua', 読んで: 'đọc', 書いて: 'viết', 見て: 'xem',
+    聞いて: 'nghe', 勉強して: 'học', 練習して: 'luyện tập', 話して: 'nói'
+  }));
+  const fixed = new Map(Object.entries({
+    今何時ですか: 'Bây giờ là mấy giờ?', 何時ですか: 'Mấy giờ rồi?', 元気ですか: 'Bạn khỏe không?',
+    どういう意味: 'Nghĩa là gì?', どういう意味ですか: 'Nghĩa là gì?', どうして: 'Tại sao?',
+    いくらですか: 'Bao nhiêu tiền?', これはいくらですか: 'Cái này bao nhiêu tiền?',
+    どうぞ: 'Xin mời.', じゃあ: 'Vậy thì…', また明日: 'Hẹn mai gặp lại.',
+    もう一度言ってください: 'Xin hãy nói lại một lần nữa.', ゆっくり話してください: 'Xin hãy nói chậm lại.',
+    いい天気ですね: 'Thời tiết đẹp nhỉ.', いい天気です: 'Thời tiết đẹp.'
+  }));
+
+  function sentence(text, question) {
+    return text[0].toUpperCase() + text.slice(1) + (question ? '?' : '.');
+  }
+
+  function translatePhrase(text) {
+    const clean = text.normalize('NFKC').trim();
+    const question = /[?？]$/u.test(clean);
+    const phrase = clean.replace(/\s+/gu, '').replace(/[。?!]+$/u, '');
+    if (!phrase || phrase.length > 64) return '';
+    if (fixed.has(phrase)) return fixed.get(phrase);
+    const location = /^(.+?)(?:は|って)どこ(?:ですか)?$/u.exec(phrase);
+    if (location && places.has(location[1])) return sentence(places.get(location[1]) + ' ở đâu', true);
+    if (/^(どこ|何処)(ですか)?$/u.test(phrase)) return 'Ở đâu?';
+    const price = /^(この|その|あの)(.+?)はいくら(?:ですか)?$/u.exec(phrase);
+    if (price && objects.has(price[2]) && !/^(何|なに|これ|それ|あれ)$/u.test(price[2])) {
+      const item = price[2] === '本' ? 'cuốn sách' : objects.get(price[2]);
+      const which = { この: 'này', その: 'đó', あの: 'kia' }[price[1]];
+      return sentence(item + ' ' + which + ' bao nhiêu tiền', true);
+    }
+    const request = /^(.+?)をください$/u.exec(phrase);
+    if (request && objects.has(request[1]) && request[1] !== '何' && request[1] !== 'なに') {
+      return sentence('cho tôi ' + objects.get(request[1]), false);
+    }
+    const when = /^(明後日|今朝|今晩|今夜|今日|昨日|明日|毎日|毎朝|毎晩|来週|先週|来年|いつ|今)(?:は|、)?(.+)$/u.exec(phrase);
+    const prefix = when ? times.get(when[1]) + ' ' : '';
+    const body = when ? when[2] : phrase;
+    if (when && fixed.has(body)) {
+      const tail = fixed.get(body);
+      return sentence(prefix + tail[0].toLowerCase() + tail.slice(1, -1), tail.endsWith('?'));
+    }
+    const adj = /^(一番|1番|とても|すごく)?(.+?)(い|かった|くない|くなかった)(?:です)?(か|ね)?$/u.exec(body);
+    if (adj && adjectives.has(adj[2])) {
+      const degree = adj[1] || '';
+      const copula = adj[3].startsWith('く') ? 'không ' : '';
+      const value = (/とても|すごく/u.test(degree) ? 'rất ' : '') + adjectives.get(adj[2]) +
+        (degree.endsWith('番') ? ' nhất' : '') + (adj[4] === 'ね' ? ' nhỉ' : '');
+      return sentence(prefix + copula + value, question || adj[4] === 'か');
+    }
+    const match = /^(.+?)(を|に|へ|まで)(歩いて)?(.+?)(ます|ました|ません|ませんでした|たいです|たくないです|ましょう)(か)?$/u.exec(body);
+    if (!match) return '';
+    const [, noun, particle, walking, stem, form, ka] = match;
+    const motion = /^(行き|いき|帰り|来)$/u.test(stem);
+    const continuous = ongoing.has(stem.slice(0, -1)) && stem.endsWith('い') && /^(ます|ました)$/u.test(form);
+    const habit = when && when[1].startsWith('毎');
+    const verb = continuous ? (habit ? '' : 'đang ') + ongoing.get(stem.slice(0, -1)) : verbs.get(stem);
+    const target = (motion ? places : objects).get(noun);
+    if (!verb || !target || motion === (particle === 'を') || (walking && !motion)) return '';
+    // A negative question often expresses an invitation. Leave it to the full model.
+    if (ka && form.startsWith('ません')) return '';
+    const query = Boolean(ka || question || when?.[1] === 'いつ' || /^(何|なに|どこ|何処)$/u.test(noun));
+    const action = walking ? 'đi bộ ' + (verb === 'về' ? 'về' : 'đến')
+      : motion && particle === 'まで' && verb === 'đi' ? 'đi đến'
+      : motion && verb === 'đi' && !/^(Nhật Bản|Việt Nam|Tokyo|Osaka|Kyoto|đâu)$/u.test(target) ? 'đến' : verb;
+    const wh = when?.[1] === 'いつ' || /^(何|なに|どこ|何処)$/u.test(noun);
+    const subject = query ? 'bạn ' : '';
+    const suffix = query && !wh ? (form === 'ました' ? ' chưa' : ' không') : '';
+    if (query && form === 'ましょう') return '';
+    const tense = query && !wh && form === 'ました' ? '' : forms.get(form);
+    return sentence(prefix + subject + tense + action + ' ' + target + suffix, query);
+  }
+
+  if (typeof module !== 'undefined') module.exports = translatePhrase;
+  else globalThis.translatePhrase = translatePhrase;
+})();

@@ -497,8 +497,10 @@
       scanBtn.title = scanning ? 'Dừng đọc âm thanh trong nền' : this.timeline.prepared
         ? 'Bỏ bản chép lời đã tạo và trở lại chế độ tự động'
         : 'Đọc âm thanh đã nạp sẵn trong lúc xem, tối đa 60 phút. Video vẫn phát bình thường.';
+      const fixed = this.config.whisperPreset === 'browser' &&
+        (this.config.whisperBrowserModel === 'sense-ja' || this.config.whisperBrowserTranslation === 'phrases');
       for (const button of this.shadow.querySelectorAll('.jp-lc-dir-btn, #jp-lc-trans-btn, #jp-lc-pause-btn')) {
-        button.disabled = scanning && !this.timeline.scanner.automatic;
+        button.disabled = (scanning && !this.timeline.scanner.automatic) || (fixed && button.hasAttribute('data-dir'));
       }
       pauseBtn.textContent = this.isPaused ? '▶' : '⏸';
       pauseBtn.classList.toggle('active', this.isPaused);
@@ -604,7 +606,7 @@
         if (this.showHistory) this.renderHistoryList();
         return;
       }
-      const duplicate = this.history[0]?.sourceText === segment.sourceText &&
+      const duplicate = !segment.id && this.history[0]?.sourceText === segment.sourceText &&
         Date.now() - this.history[0].capturedAt < 2500;
       if (duplicate) return;
       this.history.unshift(segment);
@@ -665,7 +667,15 @@
 
       if (this.metaLine) {
         const parts = [];
-        if (segment.latencyMs) parts.push(`Whisper ${segment.latencyMs}ms`);
+        this.metaLine.dataset.segment = segment.id || '';
+        this.metaLine.dataset.direction = segment.direction || '';
+        this.metaLine.dataset.pending = String(Boolean(segment.pending));
+        if (segment.latencyMs) parts.push(`${this.config.whisperBrowserModel === 'sense-ja' && this.config.whisperPreset === 'browser' ? 'SenseVoice' : 'Whisper'} ${segment.latencyMs} ms`);
+        if (segment.speechEndedAt) {
+          segment.displayMs ??= Math.max(0, Date.now() - segment.speechEndedAt);
+          parts.push(`Trễ từ cuối đoạn ${segment.displayMs} ms`);
+          this.metaLine.title = `Chờ nhận diện ${segment.queueMs} ms · Dịch ${segment.translationMs ?? '…'} ms`;
+        } else this.metaLine.title = '';
         if (segment.translationProvider && showTrans) parts.push(segment.translationProvider);
         if (parts.length > 0) {
           this.metaLine.textContent = `${parts.join(' • ')} • Rê chuột vào từ để tra hoặc bấm để học câu`;
@@ -848,20 +858,29 @@
           if (msg.action === 'LIVE_CAPTION_STATE') {
             revision++;
             this.setActiveState(msg.state);
+          } else if (msg.action === 'LIVE_CAPTION_PARTIAL') {
+            const line = this.currentSegment;
+            if (!this.isActive || this.timeline.active || this.isPaused || !line?.pending ||
+                line.session !== msg.session || line.id !== msg.id || this.config.whisperShowTranslation === false) return;
+            // Plain text only. A draft must never become a study card.
+            this.secondaryBox.textContent = msg.text + '…';
+            this.secondaryBox.hidden = false;
           } else if (msg.action === 'LIVE_CAPTION_SUBTITLE') {
             const line = msg.segment;
             if (this.timeline.active || this.isPaused) return;
             if (line.session && (!this.isActive || this.session !== line.session)) return;
-            if (line.pending) {
+            if (line.update) {
+              const index = this.history.findIndex(item => item.session === line.session && item.id === line.id);
+              if (index >= 0) {
+                this.history[index] = line;
+                if (this.showHistory) this.renderHistoryList();
+              }
+              if (this.currentSegment?.session !== line.session || this.currentSegment.id !== line.id) return;
               this.renderSegment(line, false);
               return;
             }
-            if (line.update && !this.isActive) return;
-            if (line.update && this.currentSegment?.session === line.session && this.currentSegment.id > line.id) {
-              this.rememberSegment(line);
-              return;
-            }
             if (!this.isActive) this.setActiveState({ active: true, paused: false });
+            // Save the original even if the translation queue skips it.
             this.renderSegment(line, true);
           } else if (msg.action === 'LIVE_CAPTION_AUDIO_LEVEL') {
             this.updateAudioLevel(msg.level, msg.isSpeaking);

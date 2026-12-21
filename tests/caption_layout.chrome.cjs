@@ -20,7 +20,8 @@ async function checkLayout(page, anchored = true) {
 
 async function main() {
   const ctx = await chromium.launchPersistentContext('', {
-    channel: 'chrome', headless: true, ignoreDefaultArgs: ['--disable-extensions'],
+    ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: 'chrome' }),
+    headless: true, ignoreDefaultArgs: ['--disable-extensions'],
     args: ['--enable-unsafe-extension-debugging'], viewport: { width: 1280, height: 800 }
   });
   try {
