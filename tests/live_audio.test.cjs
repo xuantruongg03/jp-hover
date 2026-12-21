@@ -42,7 +42,7 @@ async function capture(whisperUseTimeline = false, loading, config = {}, timelin
     close() {}
   }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../offscreen/offscreen.js'), 'utf8'), {
-    self: { ZynoAudioUtils }, chrome, navigator, BrowserCaption, AudioContext, Date: { now: () => clock },
+    self: { ZynoAudioUtils }, atob, chrome, navigator, BrowserCaption, AudioContext, Date: { now: () => clock },
     setInterval: () => 1, clearInterval() {},
     setTimeout(fn) { startTimer = fn; return 1; }, clearTimeout() { startTimer = null; }
   });
@@ -330,4 +330,60 @@ test('multiple CTC sentences share the input clock, including context before spe
   assert.equal(scan.rows[0].start, 1);
   assert.equal(scan.rows[0].end, scan.rows[1].start);
   assert.ok(Math.abs(scan.rows[1].start - (1 - 0.28 + 1.86)) < 0.001);
+});
+
+test('suppress the repeated Whisper phrase in the report but preserve ordinary speech', () => {
+  const bad = ZynoAudioUtils.isLikelyWhisperHallucination;
+  assert.equal(bad('このように、 '.repeat(32)), true);
+  assert.equal(bad('このように、このように。 このように… このように。'), true);
+  assert.equal(bad('このように、このようにしてください。'), false);
+  assert.equal(bad('楽しいってどういう、どういう意味？'), false);
+  assert.equal(bad('はい、はい。'), false);
+});
+
+test('Whisper decoder terminates token loops in Japanese and automatic language modes', async () => {
+  const { LogitsProcessorList } = await import('../offscreen/vendor/transformers.web.min.js');
+  for (const language of ['ja', '']) {
+    let loop = true;
+    const pipe = async (pcm, options) => {
+      assert.equal(options.max_new_tokens, 22);
+      const processors = new LogitsProcessorList();
+      processors.extend(options.logits_processor);
+      const scores = new Float32Array(20);
+      const ids = [1n, 2n, 3n, 4n];
+      for (let i = 0; i < 4; ++i) {
+        ids.push(5n, 6n, 7n, loop ? 8n : BigInt(10 + i));
+        processors([ids], { data: scores });
+        assert.equal(scores[1] === -Infinity, loop && i === 3);
+      }
+      assert.equal(scores[9], 0); // EOS remains possible
+      return { text: loop ? 'このように、'.repeat(4) : 'このように書きます。' };
+    };
+    pipe.model = { generation_config: {
+      lang_to_id: { '<|ja|>': 2, '<|vi|>': 3 }, task_to_id: { transcribe: 4 }, eos_token_id: 9
+    } };
+    const code = fs.readFileSync(path.join(__dirname, '../offscreen/browser_whisper.js'), 'utf8')
+      .replace(/^import .*$/gm, '').replace('export default bridge;', 'bridge;');
+    const bridge = vm.runInNewContext(code, { pipeline: async () => pipe, Float32Array });
+    const read = async () => (await bridge.transcribe(new Float32Array(16000), { language, devicePreference: 'webgpu' })).text;
+    assert.equal(await read(), '');
+    loop = false;
+    assert.equal(await read(), 'このように書きます。');
+  }
+});
+
+test('reported repetition never reaches live delivery or buffered cues, next speech is preserved', async () => {
+  const loop = 'このように、 '.repeat(32);
+  const { audio, jobs, results, send } = await capture();
+  for (const text of [loop, 'はい。']) {
+    audio(700, 0.3);
+    audio(250, 0);
+    jobs.at(-1).resolve({ text });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.deepEqual(results().map(entry => entry.text), ['はい。']);
+  await send('OFFSCREEN_TIMELINE', { active: true, scanning: true });
+  const response = send('OFFSCREEN_SCAN_PART', { pcm: 'AAA=' });
+  jobs.at(-1).resolve({ text: loop });
+  assert.equal((await response).text, '');
 });

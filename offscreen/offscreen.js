@@ -359,16 +359,31 @@
     return instance;
   }
 
-  function prepareSenseVoice() {
+  function preparationKey(config) {
+    return [config.whisperBrowserModel, config.whisperBrowserDevice, config.whisperDirection].join('|');
+  }
+
+  function prepareYouTube(config, prepareTranslation) {
     if (isCapturing || standby) return;
-    const instance = standby = createBrowserCaption({ whisperBrowserModel: 'sense-ja' });
-    instance.startup = instance.load();
-    instance.startup.catch(() => {
-      if (standby === instance) {
-        standby = null;
-        instance.close();
-      }
-    });
+    const instance = standby = createBrowserCaption(config);
+    instance.preparationKey = preparationKey(config);
+    // No Hub downloads on the home page. Reuse the same worker on /watch.
+    if (prepareTranslation) {
+      import('./local_models.js').then(async ({ installed }) => {
+        if (await installed('m2m100') && standby === instance) await instance.prepareTranslation(config.whisperDirection, true);
+      }).catch(() => {}); // Active sessions still initialize on demand.
+    }
+    // Only SenseVoice is guaranteed to be import-only. Never initiate a
+    // Whisper download for someone browsing the YouTube home page.
+    if (config.whisperBrowserModel === 'sense-ja') {
+      instance.startup = instance.load();
+      instance.startup.catch(() => {
+        if (standby === instance) {
+          standby = null;
+          instance.close();
+        }
+      });
+    }
     standbyTimer = setTimeout(() => {
       if (standby === instance) {
         standby = null;
@@ -493,7 +508,9 @@
         }
       }, 20000);
       if (activeConfig.whisperPreset === 'browser') {
-        const instance = activeConfig.whisperBrowserModel === 'sense-ja' ? standby : null;
+        const instance = standby?.preparationKey === preparationKey(activeConfig) ? standby : null;
+        if (instance && (activeConfig.whisperShowTranslation === false ||
+            ['online', 'phrases'].includes(activeConfig.whisperBrowserTranslation))) instance.resetTranslation();
         clearTimeout(standbyTimer);
         if (!instance) standby?.close();
         standby = null;
@@ -591,8 +608,8 @@
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || msg.target !== 'offscreen') return false;
 
-    if (msg.action === 'OFFSCREEN_PREPARE_SENSE') {
-      prepareSenseVoice();
+    if (msg.action === 'OFFSCREEN_PREPARE_YOUTUBE') {
+      prepareYouTube(msg.config, msg.prepareTranslation);
       sendResponse({ success: true });
       return false;
     }

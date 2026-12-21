@@ -2,7 +2,7 @@
 <html lang="vi">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gói nghe ngoại tuyến · ZYNO Nihon</title>
+<title>Gói nghe và dịch ngoại tuyến · ZYNO Nihon</title>
 <style>
   :root { color-scheme: light dark; font: 17px/1.55 system-ui; }
   main { max-width: 40rem; margin: 6vh auto; padding: 1rem; }
@@ -13,16 +13,21 @@
   output { font-weight: 600; }
 </style>
 <main>
-  <h1>Gói nghe ngoại tuyến</h1>
-  <p>Nhập tệp một lần để nhận dạng âm thanh trên máy. Gói nghe được lưu trong bộ nhớ đệm của tiện ích. Dịch câu tự do cần thêm bộ dịch Chrome hoặc M2M100.</p>
+  <h1>Gói nghe và dịch ngoại tuyến</h1>
+  <p>Gói nghe nhận dạng âm thanh. Để dịch hội thoại tự do, cài thêm gói dịch Chrome hoặc M2M100. Các gói được lưu trong trình duyệt.</p>
   <label>Chọn gói <select id="model"></select></label>
   <ol>
-    <li><a id="download" rel="noreferrer" target="_blank">Tải gói từ GitHub của k2-fsa</a> và giải nén tệp .tar.bz2.</li>
-    <li>Chọn cùng lúc các tệp bên dưới. Tiện ích kiểm tra SHA-256 trước khi lưu.
-      <code id="names"></code>
-      <input id="files" type="file" multiple accept=".onnx,.txt" aria-label="Chọn tệp mô hình">
+    <li id="speech-download"><a id="download" rel="noreferrer" target="_blank">Tải gói từ GitHub của k2-fsa</a> và giải nén tệp .tar.bz2.</li>
+    <li id="translation-download" hidden>
+      Tải sáu tệp dữ liệu M2M100 418M q8 (khoảng 640 MB) từ bản phát hành models-v1 của baijunjie/realtime-translator trên GitHub.
+      <button id="install" type="button">Tải và lưu gói dịch</button>
+      <details><summary>Hoặc tải từng tệp để nhập thủ công</summary><div id="links"></div></details>
     </li>
-    <li>Sau khi nhập xong, mở tiện ích trên tab video và chọn đúng mô hình trong phần phụ đề. SenseVoice chỉ nghe tiếng Nhật.</li>
+    <li>Nếu nhập thủ công, chọn cùng lúc các tệp bên dưới. Tiện ích kiểm tra SHA-256 trước khi lưu.
+      <code id="names"></code>
+      <input id="files" type="file" multiple accept=".onnx,.txt,.json" aria-label="Chọn tệp mô hình">
+    </li>
+    <li>Sau khi nhập xong, chọn gói nghe và bật <b>Dịch → Trên máy · Tự động</b>. Bật lại phụ đề nếu đang xem video.</li>
   </ol>
   <output id="status" role="status"></output>
   <button id="remove" hidden>Xóa gói đã lưu</button>

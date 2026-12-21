@@ -115,3 +115,21 @@ test('the bundled TextStreamer emits cumulative, throttled drafts and exactly on
   await self.onmessage({ data: { ...data, stream: false } });
   assert.deepEqual(output.map(o => o.translatedText), ['Tôi đang học bài']);
 });
+
+test('only standby primes the cached translator and the dummy output is never published', async () => {
+  const messages = [], calls = [];
+  const self = { postMessage: message => messages.push(message) };
+  const source = fs.readFileSync(path.join(__dirname, '../offscreen/translation_worker.js'), 'utf8');
+  vm.runInNewContext(source.replace(/^import .*$/gm, ''), {
+    self, pipeline: async () => async (text, options) => {
+      calls.push([text, options.src_lang, options.tgt_lang, options.max_new_tokens]);
+      return [{ translation_text: 'dummy' }];
+    }
+  });
+  await self.onmessage({ data: { text: '', direction: 'ja-vi' } });
+  assert.deepEqual(calls, []);
+  await self.onmessage({ data: { text: '', direction: 'ja-vi', prime: true } });
+  assert.deepEqual(calls, [['。', 'ja', 'vi', 3]]);
+  assert.equal(messages.length, 2);
+  assert.ok(messages.every(message => message.ready && !message.translatedText));
+});

@@ -42,6 +42,7 @@ async function main() {
     await setup.locator('#files').setInputFiles(assets.map(name => path.resolve(modelDir, name)));
     await setup.waitForFunction(() => !document.querySelector('#files').disabled, null, { timeout: 60000 });
     assert.equal(await setup.locator('#status').textContent(), 'Đã lưu gói trên máy.');
+    await require('./import_translation.cjs')(setup);
     await setup.close();
     const page = await ctx.newPage();
     await page.goto(origin);

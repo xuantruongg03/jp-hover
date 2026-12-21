@@ -140,6 +140,11 @@
       if (HALLUCINATION_PATTERNS[i].test(clean)) return true;
     }
 
+    // Other ASR backends may not expose decoder steps. Ignore punctuation
+    // and spaces so e.g. repeated 「このように、」 cannot flood the overlay.
+    const compact = clean.normalize('NFKC').replace(/[\s\p{P}]+/gu, '');
+    if (/(.{2,40}?)\1{3,}/u.test(compact)) return true;
+
     // Detect degenerate single-character/syllable loops (e.g. "ああああああああ" or "wwwwwwww")
     if (/^(.)\1{7,}$/u.test(clean.replace(/\s+/g, ''))) {
       return true;

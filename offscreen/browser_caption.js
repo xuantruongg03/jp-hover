@@ -114,13 +114,13 @@ class BrowserCaption {
     }
   }
 
-  async prepareTranslation(direction) {
+  async prepareTranslation(direction, prime = false) {
     const [source, target] = direction === 'vi-ja' ? ['vi', 'ja'] : ['ja', 'vi'];
     const version = this.translationVersion;
     if (await this.chromeSession(source, target)) return;
     if (this.closed || version !== this.translationVersion || this.translationWorker ||
         this.translationFailed || this.waitingLine) return;
-    this.waitingLine = { text: '', direction, resolve() {} };
+    this.waitingLine = { text: '', direction, prime, resolve() {} };
     this.processTranslation();
   }
 
@@ -211,7 +211,9 @@ class BrowserCaption {
       }
       const { direction, text } = this.currentLine;
       this.refreshTranslationTimeout();
-      this.translationWorker.postMessage({ direction, text, stream: Boolean(this.currentLine.onPartial) });
+      this.translationWorker.postMessage({
+        direction, text, stream: Boolean(this.currentLine.onPartial), prime: Boolean(this.currentLine.prime)
+      });
     } catch (error) {
       this.resetTranslation(error.message);
     }

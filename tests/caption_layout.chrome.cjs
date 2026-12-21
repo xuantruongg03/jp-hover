@@ -70,10 +70,32 @@ async function main() {
       assert.equal(await page.locator('#jp-lc-secondary').textContent(), 'Hôm nay trời đẹp.');
       assert.equal(await page.locator('.jp-lc-lang-tag').count(), 0);
     }
+    async function geometry(page) {
+      return Promise.all(['#jp-lc-card', '#jp-lc-drag-handle', '#jp-lc-primary', '#jp-lc-stop-btn']
+        .map(selector => page.locator(selector).boundingBox()));
+    }
+    async function stressLayout({ page, tabId }) {
+      const before = await geometry(page);
+      for (const phase of ['long', 'pending', 'warning']) {
+        await sw.evaluate(async ({ tabId, phase }) => {
+          const text = 'これは長い文章です。'.repeat(22);
+          await chrome.tabs.sendMessage(tabId, { action: 'LIVE_CAPTION_SUBTITLE', segment: {
+            session: liveCaptionState.startedAt, direction: 'ja-vi', sourceText: text, japaneseText: text,
+            translatedText: phase === 'long' ? 'Xin chào. '.repeat(45) : '', pending: phase === 'pending',
+            warning: phase === 'warning' ? 'Đang thử lại. '.repeat(18) : ''
+          } });
+        }, { tabId, phase });
+        await page.waitForTimeout(120);
+        assert.deepEqual(await geometry(page), before, phase);
+        assert.ok(await page.locator('#jp-lc-primary').evaluate(el => el.scrollHeight > el.clientHeight));
+        if (phase === 'warning') assert.ok(await page.locator('#jp-lc-error').isVisible());
+      }
+    }
     const a = await tab('a', 1100);
     const b = await tab('b', 580);
     await show(a, 'ja-vi');
     await checkLayout(a.page);
+    await stressLayout(a);
     const handle = a.page.locator('#jp-lc-drag-handle');
     const start = await handle.boundingBox();
     await a.page.mouse.move(start.x + 12, start.y + 12);
@@ -89,6 +111,7 @@ async function main() {
     await checkLayout(b.page);
     await b.page.setViewportSize({ width: 520, height: 395 });
     await checkLayout(b.page);
+    await stressLayout(b);
     await b.page.evaluate(() => document.querySelector('#player').requestFullscreen());
     await checkLayout(b.page);
     await b.page.evaluate(() => document.exitFullscreen());
@@ -137,7 +160,14 @@ async function main() {
         return !el.hidden && el.textContent === expected;
       }, expected, { timeout: 3000 });
     };
+    const beforeSilence = await geometry(a.page);
+    await a.page.evaluate(() => { document.querySelector('#player video').currentTime = 4.4; });
+    await a.page.locator('#jp-lc-secondary').waitFor({ state: 'hidden', timeout: 2000 });
+    await a.page.waitForTimeout(150);
+    assert.deepEqual(await geometry(a.page), beforeSilence, 'silence');
     await seek(5, 'vi 二');
+    assert.deepEqual(await geometry(a.page), beforeSilence, 'next cue');
+    console.log('Caption geometry unchanged for long text, pending, errors, silence and next cue.');
     await seek(31, 'vi 三');
     await seek(1, 'vi 一');
     assert.deepEqual(await doc.evaluate(() => requests), ['一', '二', '三']);

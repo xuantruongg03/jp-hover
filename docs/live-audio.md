@@ -4,14 +4,14 @@
 
 **Hội thoại tự do chưa đạt yêu cầu.** Trên Google Chrome 159, chế độ SenseVoice và Mẫu câu dịch đúng 27/27 câu tiếng Nhật tổng hợp thuộc phạm vi đã hỗ trợ. Trung vị là **648 ms**, phân vị 95 là **918 ms**, lâu nhất **919 ms** từ lúc dứt lời đến lúc bản dịch đầy đủ hiện trong DOM. Đây là hai bộ bài tập dùng để phát triển tính năng. Các mẫu và bản dịch kỳ vọng do người phát triển đặt ra, chưa được thẩm định độc lập.
 
-**Tự bật trên YouTube** đã chạy trong Chrome với trang phát thử và dữ liệu âm thanh thật. Khi SenseVoice đã nạp, sáu câu bài tập có bản dịch ngay từ đầu câu. Mở thẳng liên kết bằng hồ sơ mới bị thiếu câu đầu. Xem [kết quả theo định dạng và cách thử lại](#tự-bật-trên-youtube).
+**Kết quả 2.2.1.** Trên trình phát thử trong Chrome, SenseVoice và bộ dịch M2M100 đã nạp trước cho ra tiếng Việt ở 8/8 đoạn WebM và 9/9 đoạn AAC trong bản thu nói về du lịch. Một số câu sai nghĩa. Khi mở thẳng video, các câu đầu vẫn có thể trễ vài giây. Chưa kiểm chứng được trên trang YouTube công khai. [Xem cách đo, các câu sai và kịch bản kiểm thử](#tự-bật-trên-youtube).
 
-Khi thu âm tab trực tiếp với đoạn hội thoại thật liên tục, chế độ dịch tự động chỉ dịch được **1/11 đoạn âm thanh**. Có lời gốc nhanh vẫn chưa đủ để học trọn câu. Thiếu mô hình dịch tự do, lỗi nhận dạng và ngắt sai vị trí đều ảnh hưởng đến kết quả. Chưa thể cam kết ngưỡng một giây cho hội thoại Nhật → Việt hay chiều Việt → Nhật.
+**Đọc trước và nghe trực tiếp khác nhau.** Đọc trước cần âm thanh đã có trong bộ đệm hoặc phụ đề có mốc thời gian. Thu âm tab chỉ nhận âm thanh khi đang phát. Máy còn phải đợi khoảng nghỉ, nhận dạng và dịch. Chưa thể cam kết ngưỡng một giây cho hội thoại bất kỳ hay chiều Việt → Nhật.
 
 ## Cách sử dụng
 
 1. Khi đã dừng phụ đề, mở **Phụ đề âm thanh → Trong trình duyệt → Nhập hoặc xóa gói nghe ngoại tuyến**. Chọn SenseVoice, tải bản phát hành của k2-fsa theo liên kết trong trang rồi giải nén .tar.bz2. Chọn cùng lúc hai tệp `model.int8.onnx` và `tokens.txt`. Chờ báo đã lưu. Chrome kiểm tra SHA-256 trước khi ghi và trước mỗi lần nạp. Gói chiếm khoảng 240 MB sau khi giải nén. Xóa bộ nhớ đệm hoặc đổi hồ sơ có thể cần nhập lại.
-2. Trên tab video chọn **SenseVoice · Chỉ tiếng Nhật · CPU**. Để luyện mẫu câu không cần tải thêm bộ dịch, chọn **Mẫu câu Nhật → Việt**. Với hội thoại tự do chọn **Trên máy · Tự động** và tải gói Chrome nếu được hỗ trợ. Nếu thiếu gói, M2M100 có thể tải khoảng 640 MB. Tùy chọn nạp trước cho phép bắt đầu khi video còn dừng.
+2. Trên tab video chọn **SenseVoice · Chỉ tiếng Nhật · CPU**. Để luyện mẫu câu không cần tải thêm bộ dịch, chọn **Mẫu câu Nhật → Việt**. Với hội thoại tự do chọn **Trên máy · Tự động** và tải gói Chrome nếu được hỗ trợ. Khi Hugging Face bị chặn, dùng **Cài bộ dịch M2M100 → Tải và lưu gói dịch** hoặc nhập sáu tệp của [bản phát hành models-v1](https://github.com/baijunjie/realtime-translator/releases/tag/models-v1). Chọn các tệp có tiền tố `m2m100_418M-` và giữ nguyên tên. Chờ thông báo đã lưu rồi bật lại phụ đề. Dữ liệu khoảng 640 MB, lưu trong bộ nhớ đệm Chrome. Tiện ích đối chiếu SHA-256 của cả sáu tệp trước khi ghi. Thao tác cài chỉ tải dữ liệu mô hình, không gửi âm thanh hay hội thoại ra ngoài.
 3. Trên YouTube, bật **Dịch**, **Tự chọn phụ đề và quét nền trên YouTube** và **Tự bật khi mở video YouTube**. Mở video ở tab đang xem và để video phát. Khi thử thu âm trực tiếp, tắt tự chọn phụ đề rồi bấm **Alt+L**.
 4. Để đổi chiều, dừng nghe rồi chọn Whisper và chế độ dịch tự động. Có thể nhập Tiny nhanh hoặc Base nhanh từ trang quản lý gói nếu trình duyệt không truy cập được Hugging Face. Gói nghe chỉ chuyển âm thanh thành chữ.
 
@@ -51,19 +51,33 @@ Tiện ích ưu tiên đường phụ đề HTML5 và bản chép lời đã m�
 
 Khi đọc trước bằng SenseVoice, tiện ích giữ khoảng ngập ngừng ngắn, ưu tiên tách tại khoảng nghỉ sau hai giây và giới hạn lượt nhận dạng ở 5,5 giây. Nếu một đoạn có nhiều câu, mốc token CTC sau dấu kết câu giúp tách thành các dòng theo đồng hồ media. Lời quá ngắn được giữ cùng câu kế tiếp. Mỗi bước CTC dài 60 ms, nên mốc trong câu chỉ là ước lượng.
 
-**Phép đo không dừng video.** Google Chrome 159.0.8154.112 chạy tiện ích thật với SenseVoice CPU và dịch tự động trên máy. Playwright cấp một trang kiểm thử tại địa chỉ dạng YouTube, dùng thẻ video với luồng âm thanh MediaSource thật. Không có phụ đề, nút bấm bật, lệnh cấp quyền thu tab hay kết quả suy luận giả. Tệp đã có trên máy, dữ liệu được nạp nhanh qua nhiều lần append. Thử nghiệm này không đo băng thông YouTube. Mỗi lượt dùng hồ sơ mới và đã nhập gói nghe. Lượt có nạp trước mở trang chủ thử trong 5 giây trước khi chọn video. Không chờ mô hình sau khi mở video.
+#### Kết quả phát tự động với âm thanh thật
 
-| Dữ liệu và tình huống | Số đoạn có bản dịch | Kết quả |
+Chrome 159.0.8154.112, tiện ích MV3, SenseVoice CPU, tiếng Nhật sang tiếng Việt, dịch tự động. Mỗi lượt dùng hồ sơ mới và nhập cả hai gói qua giao diện. Playwright cấp trang thử dạng YouTube, phát dữ liệu MediaSource thật qua thẻ video, không có phụ đề sẵn. Không nhấn Quét nền, dừng, tua, đổi âm lượng hoặc tốc độ. Không thu tab khi đọc trước. Trình phát công khai của YouTube chưa truy cập được.
+
+Bài thử lấy thời điểm dòng tiếng Việt xuất hiện trong DOM trừ mốc bắt đầu của câu **do bộ nhận dạng xác định**, theo đồng hồ video. Mốc này có thể lệch so với lúc người thật bắt đầu nói. Chỉ tính bản dịch cuối xuất hiện ở khung chính. Một câu đến sau khi hết lời được ghi nhận là muộn dù người xem vẫn có thể đọc lại. Chế độ đã nạp trước mô phỏng 10 giây ở trang chủ trước khi mở hội thoại, 6 giây với bài tập. Không có khoảng đợi sau khi mở video. CER là tỷ lệ ký tự sai của lời gốc so với bản chép tay, không đo chất lượng tiếng Việt.
+
+| Dữ liệu và cách mở | Dòng có tiếng Việt | Thời gian và nội dung |
 | --- | ---: | --- |
-| Sáu câu tổng hợp, WebM, mở thẳng | 5/6 | Bỏ lỡ câu đầu. Câu thứ hai muộn 86 ms so với âm đầu, bốn câu sau lệch tối đa 10 ms. |
-| Sáu câu tổng hợp, WebM, đã nạp trước | 6/6 | Khớp cả hai dòng, lệch từ −6 đến +4 ms. |
-| Sáu câu tổng hợp, MP4, đã nạp trước | 6/6 | Khớp cả hai dòng, lệch từ +8 đến +32 ms. |
-| Hội thoại Nexdata, WebM, đã nạp trước | 3/8 | Dòng tiếng Nhật đầu ở giây 0,473. CER 42/142 = 29,6%. |
-| Hội thoại Nexdata, MP4, đã nạp trước | 3/9 | Dòng tiếng Nhật đầu ở giây 0,544. CER 38/142 = 26,8%. |
+| Hội thoại du lịch 23,5 giây, WebM/Opus, đã nạp | 8/8 | Trước đây 3/8. Lượt cuối câu đầu trễ 294 ms, các câu sau 2–14 ms. Hai lượt trước có độ trễ lớn nhất 326 và 417 ms. CER 42/142. |
+| Cùng hội thoại, MP4/AAC, đã nạp | 9/9 | Trước đây 3/9. Lượt cuối câu đầu trễ 237 ms, các câu sau 3–10 ms. Lượt trước trễ tối đa 377 ms. CER 38/142. |
+| Cùng hội thoại, WebM, mở thẳng | 8/8 | Hai lượt trễ 4,24–4,63 giây ở câu đầu. Hai câu kế tiếp cũng muộn hơn một giây. Không đạt yêu cầu đồng bộ khi mở thẳng. |
+| Sáu câu tổng hợp, WebM, mở thẳng | 6/6 | Trước đây 5/6. Khớp cả hai ngôn ngữ. Hai câu đầu trễ 3.320 và 1.438 ms, bốn câu sau 3–5 ms. |
+| Sáu câu tổng hợp, AAC, đã nạp | 6/6 | Khớp cả hai ngôn ngữ. Trễ 2–9 ms. |
+| Điện thoại về bữa ăn 33,3 giây, WebM, đã nạp | 14/14 | Trước khi chạy thử bộ giải mã, hai lượt chỉ đạt 12/14. Sau đó 13/14 câu dưới một giây. Câu đầu trễ 1.866 ms. CER 30/133. Bài kiểm tra thời gian thất bại. |
 
-Năm lượt đều phát đến hết. Ghi nhận 0 lần thu tab và không có sự kiện dừng giữa chừng, tua, đổi âm lượng hoặc đổi tốc độ. Các mốc lệch của bài tập so với âm đầu của PCM gốc trước khi mã hóa, theo cách đo ở mục dưới. Mốc đầu tiên của hội thoại là thời điểm cập nhật DOM tính từ đầu video. Số đoạn thay đổi theo cách ngắt câu. CER chỉ đo lời gốc.
+**Đọc lại bản dịch.** Với WebM du lịch, bốn dòng dùng mẫu hỗ trợ trên máy, bốn dòng dùng M2M100. Có bổ sung mẫu trong quá trình thử với bản thu này. Câu hỏi về chuyến đi vui nhất và câu hỏi nghĩa của 楽しい truyền đạt đúng ý. Đoạn có hai người nói chồng bị nhận sai thành どこ一番楽しかったそういついたやつやった楽しい。 Bản dịch “Thật vui vẻ, người nào đó đã làm được điều đó” không truyền đạt câu hỏi nơi nào vui nhất. Câu dài về ấn tượng chuyến đi thiếu ý “mừng vì đã đến đây”. Trong bản thu điện thoại, ASR nghe 十時 (10 giờ) thành 十一時 (11 giờ) ngay câu đầu. Mô hình dịch sai tên món 生姜焼き弁当. Không suy ra độ chính xác từ số dòng có chữ.
 
-**Giới hạn.** Ba dòng có tiếng Việt là “Chuyến đi nào vui nhất?”, ‘“楽しい” có nghĩa là gì?’ và “New Zealand”. Hai câu hỏi dùng các mẫu so sánh và hỏi nghĩa từ được bổ sung trong quá trình phát triển với chính bản thu này. Tên quốc gia dùng từ điển. Không dùng kết quả này để suy ra độ chính xác dịch máy. Kiểm thử yêu cầu dịch mọi dòng thất bại ở cả hai định dạng. Chrome báo gói dịch có thể tải nhưng yêu cầu cài đặt hết thời gian. Proxy trả HTTP 403 với Hugging Face và YouTube, Chrome báo `ERR_TUNNEL_CONNECTION_FAILED` khi vào trang xem công khai. Chưa xác minh trên trình phát thật của YouTube.
+#### Những lỗi cần kiểm tra khi thay mô hình hoặc giao diện
+
+- **Whisper lặp cụm từ.** Thử 32 lần “このように、” và biến thể ngắt bằng dấu câu. Bộ giải mã dừng sớm khi thấy chu kỳ lặp và giới hạn số token theo độ dài âm thanh. Lớp lọc kết quả chặn thêm đầu ra lặp trước khi hiển thị hoặc dịch. Đoạn lỗi bị bỏ, không tự suy đoán lời thoại. Câu kế tiếp và lặp tự nhiên hai lần vẫn phải hiện. Bài thử dùng chuỗi token giả lập với bộ xử lý logits thật. Máy Cloud không có bộ điều hợp WebGPU để kiểm chứng đúng GPU trong ảnh.
+- **Chậm khi nạp gói.** Khi mở YouTube, đưa gói đã cài vào bộ nhớ và giữ chờ tối đa 90 giây. Chạy thử M2M100 với một dấu câu, tối đa ba token, để khởi tạo bộ giải mã trước khi có lời thoại. Kết quả chạy thử không vào phụ đề hay lịch sử. Không tự tải gói mới trên trang chủ. Thử cả khi mở thẳng. Trong 10 giây đầu, giữ phần âm thanh đã nạp nếu chưa tua. Câu đã quá giờ hiện tối đa 1,25 giây với nhãn “Câu đến muộn” khi chưa có câu mới. Nếu có câu đúng thời điểm, ưu tiên câu đó, lưu câu cũ để nghe lại. Khi người dùng tua, không phát lại câu cũ.
+- **Gói dịch bị thiếu hoặc hỏng.** Thử chọn thiếu tệp và sai SHA-256, xác nhận bộ nhớ đệm không nhận gói hỏng. Khi bộ dịch chưa sẵn sàng, mẫu câu vẫn chạy độc lập. Khi dịch lỗi, hiển thị hướng dẫn hoặc cảnh báo trong vùng dòng thứ hai. Chế độ trên máy không chuyển sang dịch trực tuyến.
+- **Giao diện.** So sánh vị trí và kích thước khung, thanh kéo, ô lời gốc và nút đóng ở độ rộng thường và hẹp. Kiểm tra im lặng, chờ dịch, câu dài, cảnh báo và câu kế tiếp. Các hình chữ nhật đo được không dịch chuyển. Câu dài cuộn trong từng vùng. Kiểm tra thêm đổi tab, toàn màn hình, kéo và đặt lại, nghe lại và bật tắt phụ đề.
+
+#### Thu âm tab trực tiếp cùng bản thu du lịch
+
+Trong Chrome 159, đặt `MODEL=sense-ja GAP_MS=0` và nhập M2M100. Có 12 đoạn tiếng Nhật và 10 đoạn hiện bản dịch cuối khi còn ở khung chính. CER 48/142. Trung vị từ khi phát hiện hết tiếng tới trạng thái cuối của dòng đang hiển thị là 1.431,5 ms trên 12 dòng, gồm hai dòng chỉ có tiếng Nhật. Tính riêng **10 bản dịch cuối**, trung vị là **1.657,5 ms**, chậm nhất 2.494 ms. Những bản dịch đến muộn chỉ cập nhật lịch sử. Khi nghe trực tiếp, câu chờ quá cũ có thể bị bỏ để theo kịp âm thanh.
 
 ### Đọc trước âm thanh
 
@@ -78,7 +92,7 @@ Khi có dữ liệu âm thanh phía trước vị trí phát, tiện ích nhận
 
 Cùng video khi chỉ nghe trực tiếp, cả 6 bản dịch xuất hiện sau khi **dứt lời** 581–724 ms. Quét trước chuyển thời gian xử lý sang lúc chuẩn bị. Sai lệch trên đo theo đồng hồ video, chưa tính độ trễ loa hoặc vẽ màn hình. Kết quả chỉ áp dụng cho sáu câu tổng hợp đã có mẫu dịch, chưa xác minh trên YouTube thật, hội thoại tự do hoặc máy có tốc độ khác.
 
-### Hội thoại thật
+### Hội thoại thật trong lần đo trước khi có gói dịch
 
 Dùng năm tệp 6–10 của [mẫu hội thoại qua điện thoại của Nexdata](https://github.com/Nexdata-AI/500-Hours-Japanese-Conversational-Speech-by-Mobile-Phone/tree/1db49d75e6250d00c67218f5f9cd951d307ba104), tổng cộng 23,48 giây. Người nói trao đổi về chuyến du lịch đáng nhớ. So sánh toàn bộ phần chép lời nối theo thứ tự phát với 142 ký tự tham chiếu. Tỷ lệ lỗi ký tự (CER) là số thao tác chèn, xóa, thay thế chia cho độ dài tham chiếu sau khi chuẩn hóa NFKC, bỏ khoảng trắng và dấu câu. Khác cách viết kana, kanji, chữ số hoặc nói lặp vẫn có thể bị tính là lỗi. CER chỉ đánh giá lời gốc.
 
@@ -94,8 +108,8 @@ Mỗi bộ nhận dạng tự chia đoạn nên mẫu số khác nhau. Phần l�
 ### Truy cập mô hình
 
 - Chính sách mạng hiện hành chỉ cho phép nhóm máy chủ gói phần mềm. Cả yêu cầu tới cấu hình Xenova/m2m100_418M và tệp token của csukuangfj đều bị proxy từ chối CONNECT với mã 403. Chưa có phản hồi từ máy chủ Hugging Face để kết luận về quyền tài khoản. Bản nháp môi trường có các tên miền Hugging Face, phiên chạy chưa áp dụng.
-- Chrome báo `downloadable` cho cả hai chiều. Đã thử tải qua thao tác người dùng trong hồ sơ thử, chưa có gói cài sau 25 giây. Các máy chủ cập nhật của Google cũng bị giới hạn. Chưa xác minh dịch máy cho câu tự do, độ chính xác chiều Việt → Nhật hay hoạt động trên YouTube công khai.
-- Sau khi mở quyền tải, cần kiểm tra lại câu ngoài mẫu, xác nhận nhà cung cấp trên màn hình thực sự là Chrome hoặc M2M100, rồi đối chiếu bản dịch độc lập. Hai lượt hội thoại tự động có yêu cầu bắt buộc bản dịch đều trả mã thoát lỗi trong lần thử này.
+- Chrome báo `downloadable` cho cả hai chiều. Đã thử tải qua thao tác người dùng trong hồ sơ thử, chưa có gói cài sau 25 giây. Các máy chủ cập nhật của Google cũng bị giới hạn. Đã thử M2M100 với câu tự do Nhật → Việt bằng tệp nhập thủ công. Chưa xác minh chiều Việt → Nhật hay hoạt động trên YouTube công khai.
+- Thử kết nối lại trong và ngoài sandbox đều bị proxy từ chối trước khi tới hai dịch vụ. Chrome trả `ERR_TUNNEL_CONNECTION_FAILED` với trang xem trực tiếp. Việc tải từng tệp bằng dòng lệnh từ GitHub và nhập qua giao diện đã thành công. Nút tải trực tiếp từ GitHub cần thử lại trên mạng có chứng chỉ trình duyệt hợp lệ.
 
 ## Phân tích và kế hoạch thực hiện
 
@@ -148,7 +162,7 @@ Thử giảm khoảng căn đầu vào từ 400 ms xuống 200 ms trong bản sa
 
 **Những kiểm tra khác**
 
-- 63/63 kiểm thử Node.js đạt, không bỏ qua bài nào. Bao gồm hai tần số 44,1 và 48 kHz, hàng chờ, chuyển nguồn, dừng, đổi chiều, nạp trước, dự phòng CPU, lịch sử và gói dịch chậm. Các bài về đọc trước kiểm tra âm đầu nhỏ nằm giữa hai gói âm thanh, mốc câu trong kết quả CTC, giới hạn nguồn, gói MP4/WebM bị chia nhỏ và đồng bộ khi phát 2×, đứng hình hoặc tạm dừng. Bài kiểm tra phần dịch tạm dùng TextStreamer thật với token giả lập.
+- 70/70 kiểm thử Node.js đạt, không bỏ qua bài nào. Bao gồm hai tần số 44,1 và 48 kHz, hàng chờ, chuyển nguồn, dừng, đổi chiều, nạp trước, dự phòng CPU, lịch sử và gói dịch chậm. Các bài về đọc trước kiểm tra âm đầu nhỏ nằm giữa hai gói âm thanh, mốc câu trong kết quả CTC, giới hạn nguồn, gói MP4/WebM bị chia nhỏ và đồng bộ khi phát 2×, đứng hình hoặc tạm dừng. Bài kiểm tra phần dịch tạm dùng TextStreamer thật với token giả lập.
 - Hai mô hình Whisper nhanh chọn đúng chiều Việt → Nhật rồi Nhật → Việt trong cùng phiên. Bài này xác minh định tuyến, chưa xác minh đúng nghĩa câu tiếng Việt. Đoạn Nhật liên tục 8,16 giây cho 5 đoạn văn bản với Base nhanh, có lỗi nhận từ và không có bản dịch. Đoạn Việt dài 3,74 giây cho 2 đoạn, có một lần chờ 221 ms và nhận diện tới 1.574 ms.
 - Kiểm tra Chrome qua hồ sơ riêng đã qua các kịch bản phát liên tục, tạm dừng, chuyển tab, toàn màn hình, phụ đề theo thời gian, tra từ, lưu cài đặt mô hình và từ chối tệp thiếu hoặc sai SHA-256. Hai bài audio_scan dùng mô phỏng đầu ra mô hình và luồng thu. Biến thể YouTube dùng gói âm thanh thử từ máy.
 - Câu 今日は何を食べますか từng không có bản dịch khi thiếu bộ dịch máy. Phiên bản hiện tại có thể dịch bằng mẫu câu. Không dùng câu này để nghiệm thu M2M100.
@@ -157,7 +171,7 @@ Một lượt thử riêng với 6 giây đệm đặc trưng ở Base cho trung
 
 ## Tái hiện
 
-Chạy từ thư mục gốc dự án. Node.js 24, playwright-core 1.62.1 và Chromium đã có trong máy đo. Python chỉ dùng để tạo mẫu thử. Máy người học không cần Python, Node.js hay dịch vụ nền mới.
+Chạy từ thư mục gốc dự án. Node.js 24, playwright-core 1.62.1 và Chromium đã có trong máy đo. Python dùng để tạo mẫu thử và tính sai số. Máy người học không cần Python, Node.js hay dịch vụ nền mới.
 
 ```bash
 node --test tests/*.test.cjs
@@ -259,7 +273,7 @@ done
 
 ### Chạy lại phép thử tự bật
 
-Dùng thư mục `work`, gói `sense` và năm tệp WAV đã chuẩn bị ở trên. Cần FFmpeg có libopus và AAC. Tùy chọn `REQUIRE_TRANSLATION=1` báo lỗi nếu có dòng thiếu tiếng Việt. Đặt thêm `EXPECT_LINES` hoặc `REFERENCES` với bộ bài tập có số dòng hoặc cặp câu tham chiếu đã biết, để phát hiện cả những câu không xuất hiện.
+Đặt `export M2M_DIR=/đường/dẫn/đến/thư_mục_sáu_tệp` trước khi thử cả thu tab và đọc trước để nhập M2M100 vào hồ sơ tạm. Dùng thư mục `work`, gói `sense` và năm tệp WAV đã chuẩn bị ở trên. Cần FFmpeg có libopus và AAC. Tùy chọn `REQUIRE_TRANSLATION=1` báo lỗi nếu có dòng thiếu tiếng Việt. Đặt thêm `EXPECT_LINES` hoặc `REFERENCES` với bộ bài tập có số dòng hoặc cặp câu tham chiếu đã biết, để phát hiện cả những câu không xuất hiện.
 
 ```bash
 for i in {6..10}; do echo "file '$work/talk/$i.wav'"; done > "$work/talk.txt"
@@ -269,14 +283,37 @@ ffmpeg -i "$work/talk.webm" -c:a aac -b:a 64k -movflags +empty_moov+default_base
   -frag_duration 4000000 -f mp4 "$work/talk.m4a"
 for ext in webm m4a; do
   rc=0
-  REPORT="$work/auto-$ext.json" BROWSE_MS=5000 REQUIRE_TRANSLATION=1 \
+  expected=8
+  if [ "$ext" = m4a ]; then expected=9; fi
+  EXPECT_LINES=$expected MAX_LAG_MS=1000 REPORT="$work/auto-$ext.json" BROWSE_MS=10000 REQUIRE_TRANSLATION=1 \
     node tests/youtube_autoplay.chrome.cjs "$sense" "$work/talk.$ext" || rc=$?
   echo "Mã thoát kiểm tra đồng bộ $rc"
   python tests/score_live.py "$work/auto-$ext.json" "$work"/talk/{6..10}.txt
 done
 ```
 
-Bỏ `BROWSE_MS` để mở thẳng video. Có thể thay đường dẫn tệp âm thanh bằng URL `https://www.youtube.com/watch?v=…` để chạy trực tiếp khi có mạng. Chế độ URL không thay nội dung trang, không nhấn phát, không tự đóng hộp thoại đồng ý và không giả lập dữ liệu âm thanh. Dùng video nói tiếng Nhật trong 35 giây đầu để kiểm tra.
+Bỏ `BROWSE_MS` để mở thẳng video. `MAX_LAG_MS=1000` báo lỗi nếu thiếu bản dịch, hiện trước mốc bắt đầu, sau khi hết câu hoặc trễ từ một giây trở lên. `REPORT` ghi JSON ngay cả khi vượt ngưỡng. `SCREENSHOT=/tmp/caption.png` lưu ảnh khung có bản dịch đầu. Có thể thay đường dẫn tệp âm thanh bằng URL `https://www.youtube.com/watch?v=…` để chạy trực tiếp khi có mạng. Chế độ URL không thay nội dung trang, không nhấn phát, không tự đóng hộp thoại đồng ý và không giả lập dữ liệu âm thanh. Dùng video nói tiếng Nhật trong 35 giây đầu để kiểm tra.
+
+### Kiểm tra thêm với hội thoại điện thoại
+
+Dùng năm tệp mẫu công khai khác của Nexdata. Các số thứ tự này không liên tục. Chỉ đánh giá những câu nghe được trong từng đoạn. Trong lượt đo trên, lệnh kiểm tra ngưỡng một giây báo lỗi ở câu đầu.
+
+```bash
+mkdir -p "$work/telephone"
+source_url=https://raw.githubusercontent.com/Nexdata-AI/513-Hours-Japanese-Conversational-Speech-Data-by-Telephone/39f5746b794bbca3dc0842dac8ebbcc2daa3b53f
+for i in 5 11 16 17 19; do
+  for ext in wav txt; do
+    curl -fLsS "$source_url/0024_001_telephone_$i.$ext" -o "$work/telephone/$i.$ext" || exit 1
+  done
+  echo "file '$i.wav'"
+done > "$work/telephone/list"
+ffmpeg -f concat -safe 0 -i "$work/telephone/list" -ar 48000 -ac 1 -c:a libopus -b:a 64k \
+  -cluster_time_limit 4000 -f webm "$work/telephone.webm"
+REPORT="$work/telephone.json" BROWSE_MS=10000 REQUIRE_TRANSLATION=1 EXPECT_LINES=14 MAX_LAG_MS=1000 \
+  node tests/youtube_autoplay.chrome.cjs "$sense" "$work/telephone.webm"
+python tests/score_live.py "$work/telephone.json" "$work"/telephone/{5,11,16,17,19}.txt
+```
+
 
 ## Kịch bản nghiệm thu trên Chrome
 

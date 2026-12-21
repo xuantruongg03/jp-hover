@@ -8,6 +8,18 @@ export const MODELS = {
       'tokens.txt': 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc'
     }
   },
+  'm2m100': {
+    name: 'M2M100 · Dịch Nhật ⇄ Việt',
+    release: 'https://github.com/baijunjie/realtime-translator/releases/download/models-v1/',
+    files: {
+      'm2m100_418M-config.json': '1dbdf77ddc7809acd4c54ccf0eab46f840b40174afb1b6f6de8787244e832938',
+      'm2m100_418M-decoder_model_merged_quantized.onnx': '007654bcabb6cea6fd3bde34ce933137b431330b3755781145d7b6906270b45a',
+      'm2m100_418M-encoder_model_quantized.onnx': '13a94e354a9140764eb81102d77d3ec6952d796e6f113c651eeb3c3443da0386',
+      'm2m100_418M-generation_config.json': '722210dd0bee7bef4e8e7f9a8574d8c56a2dfff723d73f390ce67892740b9009',
+      'm2m100_418M-tokenizer.json': '03d9e111731c2d71f39a2c2a88499743e4c251385d07f0384b4349a23ba54363',
+      'm2m100_418M-tokenizer_config.json': 'bacfd4b9da25a61e01f17abe660465f616c9a1a3f5e23ab9ad3326c3788f2d9f'
+    }
+  },
   'short-tiny': {
     name: 'Whisper Tiny nhanh',
     archive: 'sherpa-onnx-whisper-tiny',
@@ -30,7 +42,16 @@ export const MODELS = {
 
 const cacheName = 'zyno-short-whisper-v1';
 
+// Transformers.js checks its CacheStorage entries before contacting the Hub.
+// Import only the pinned data files, under the same keys as its q8 pipeline.
+const packageCache = id => id === 'm2m100' ? 'transformers-cache' : cacheName;
+
 function urlFor(id, name) {
+  if (id === 'm2m100') {
+    const file = name.replace(/^m2m100_418M-/, '');
+    return 'https://huggingface.co/Xenova/m2m100_418M/resolve/main/' +
+      (file.endsWith('.onnx') ? 'onnx/' : '') + file;
+  }
   if (id === 'sense-ja') return 'https://models.invalid/sense-ja/2024-07-17/' + name; // Cache key only
   return 'https://huggingface.co/csukuangfj/' + MODELS[id].archive + '/resolve/main/' + name;
 }
@@ -64,21 +85,25 @@ export async function importModel(id, files) {
   const selected = Object.keys(MODELS[id].files).map(name => {
     const file = Array.from(files).find(f => f.name === name);
     if (!file) throw new Error('Thiếu tệp ' + name);
-    if (file.size > 250000000) throw new Error('Tệp quá lớn: ' + name);
+    if (file.size > (id === 'm2m100' ? 350000000 : 250000000)) throw new Error('Tệp quá lớn: ' + name);
     return file;
   });
   for (const file of selected) await verify(id, file.name, await file.arrayBuffer());
-  const cache = await caches.open(cacheName);
-  for (const file of selected) await cache.put(urlFor(id, file.name), new Response(file));
+  const cache = await caches.open(packageCache(id));
+  for (const file of selected) {
+    await cache.put(urlFor(id, file.name), new Response(file, {
+      headers: { 'Content-Length': String(file.size), 'Content-Type': file.type || 'application/octet-stream' }
+    }));
+  }
 }
 
 export async function installed(id) {
-  const cache = await caches.open(cacheName);
+  const cache = await caches.open(packageCache(id));
   const keys = new Set((await cache.keys()).map(req => req.url));
   return Object.keys(MODELS[id].files).every(name => keys.has(urlFor(id, name)));
 }
 
 export async function removeModel(id) {
-  const cache = await caches.open(cacheName);
+  const cache = await caches.open(packageCache(id));
   for (const name of Object.keys(MODELS[id].files)) await cache.delete(urlFor(id, name));
 }

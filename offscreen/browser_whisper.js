@@ -186,6 +186,22 @@ async function ensureLoaded(options = {}) {
   }
 }
 
+// A silent or noisy clip can drive greedy Whisper into the same phrase
+// until it exhausts the budget. Stop the decoder itself, before tokenization
+// into DOM words, translation, or history. Leave natural doublets intact.
+function repeatingSuffix(ids) {
+  const end = ids.length;
+  for (let width = 1; width <= 20; width++) {
+    const copies = width === 1 ? 7 : width === 2 ? 5 : 4;
+    const start = end - width * copies;
+    if (start < 0) break;
+    let i = end - 1;
+    while (i >= start + width && ids[i] === ids[i - width]) i--;
+    if (i < start + width) return true;
+  }
+  return false;
+}
+
 async function transcribe(audioFloat32, options = {}) {
   if (!(audioFloat32 instanceof Float32Array) || audioFloat32.length === 0) {
     return { text: '', language: '', device: activeState.device || '' };
@@ -199,7 +215,7 @@ async function transcribe(audioFloat32, options = {}) {
   const loaded = await ensureLoaded({ modelId, devicePreference: devicePref, onProgress });
   const callOptions = {
     task: 'transcribe',
-    max_new_tokens: 96,
+    max_new_tokens: Math.min(96, Math.ceil(audioFloat32.length / 16000 * 12) + 10),
     return_timestamps: false
   };
   if (language) {
@@ -224,8 +240,22 @@ async function transcribe(audioFloat32, options = {}) {
     }];
   }
 
+  let looped = false;
+  callOptions.logits_processor ??= [];
+  callOptions.logits_processor.push((ids, logits) => {
+    if (repeatingSuffix(ids[0])) {
+      looped = true;
+      const eos = loaded.pipe.model.generation_config.eos_token_id;
+      logits.data.fill(-Infinity);
+      logits.data[Array.isArray(eos) ? eos[0] : eos ?? 50257] = 0;
+    }
+    return logits;
+  });
+
   const runWithPipe = async (pipe) => {
+    looped = false;
     const out = await pipe(audioFloat32, callOptions);
+    if (looped) return '';
     const text = out && typeof out.text === 'string' ? out.text.trim() : '';
     return text;
   };

@@ -24,6 +24,7 @@ async function main() {
     await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Chưa lưu'));
     await setup.locator('#files').setInputFiles(['model.int8.onnx', 'tokens.txt'].map(n => path.resolve(modelDir, n)));
     await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Đã lưu'));
+    await require('./import_translation.cjs')(setup);
     await sw.evaluate(async () => {
       const { jpSettings } = await chrome.storage.local.get('jpSettings');
       await chrome.storage.local.set({ jpSettings: { ...jpSettings, whisperBrowserModel: 'sense-ja',
@@ -45,7 +46,7 @@ async function main() {
     console.log('Chrome', ctx.browser().version(), online ? url : 'Local MSE player');
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForSelector('#movie_player video');
-    const result = await page.evaluate(async ({ encoded, mime }) => {
+    const playback = page.evaluate(async ({ encoded, mime }) => {
       const video = document.querySelector('#movie_player video');
       const events = [], lines = [];
       for (const name of ['pause', 'seeking', 'ratechange', 'volumechange']) {
@@ -63,8 +64,13 @@ async function main() {
           if (!original || !sub || !/[ぁ-ヿ一-龯]/u.test(original)) return;
           const translation = sub.hidden ? '' : sub.textContent;
           const t = video.currentTime;
-          if (lines.at(-1)?.original !== original) lines.push({ t, original });
-          if (translation && !lines.at(-1).translation) Object.assign(lines.at(-1), { translatedAt: t, translation });
+          const meta = root.querySelector('#jp-lc-meta');
+          const start = Number(meta.dataset.start);
+          if (lines.at(-1)?.original !== original || lines.at(-1)?.start !== start) {
+            lines.push({ t, original, start, end: Number(meta.dataset.end) });
+          }
+          if (translation && !lines.at(-1).translation) Object.assign(lines.at(-1), { translatedAt: t, translation,
+            provider: meta.dataset.provider || '', recovered: meta.dataset.recovered === 'true' });
         };
         new MutationObserver(record).observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
         record();
@@ -96,6 +102,11 @@ async function main() {
       encoded: online ? null : fs.readFileSync(audio).toString('base64'),
       mime: audio.endsWith('.m4a') ? 'audio/mp4; codecs="mp4a.40.2"' : 'audio/webm; codecs="opus"'
     });
+    if (process.env.SCREENSHOT) {
+      await page.waitForSelector('#jp-lc-secondary:visible');
+      await page.locator('#jp-lc-card').screenshot({ path: process.env.SCREENSHOT });
+    }
+    const result = await playback;
     const state = await sw.evaluate(async () => ({
       timelineOnly: liveCaptionState.timelineOnly, active: liveCaptionState.active,
       captures: (await chrome.tabCapture.getCapturedTabs()).length
@@ -116,6 +127,10 @@ async function main() {
     }
     if (process.env.EXPECT_LINES) assert.equal(result.lines.length, Number(process.env.EXPECT_LINES));
     if (process.env.REQUIRE_TRANSLATION) assert.ok(result.lines.every(line => line.translation));
+    if (process.env.MAX_LAG_MS) for (const line of result.lines) {
+      assert.ok(line.translatedAt >= line.start && line.translatedAt < line.end && 1000 * (line.translatedAt - line.start) < Number(process.env.MAX_LAG_MS),
+        'Translation missed cue deadline: ' + line.original);
+    }
   } finally { await ctx.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

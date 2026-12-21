@@ -286,13 +286,14 @@
             </div>
           </div>
 
-          <div class="jp-lc-error" id="jp-lc-error" hidden></div>
-
           <div class="jp-lc-body" id="jp-lc-body">
-            <div class="jp-lc-primary-row">
-              <div class="jp-lc-primary-text" id="jp-lc-primary">
-                <span class="jp-lc-placeholder">🎧 Phát video khi Whisper sẵn sàng. Rê chuột vào từ tiếng Nhật để học từ vựng.</span>
-              </div>
+            <div class="jp-lc-primary-text" id="jp-lc-primary">
+              <span class="jp-lc-placeholder">Đang chờ lời thoại…</span>
+            </div>
+            <div class="jp-lc-secondary-text" id="jp-lc-secondary" hidden></div>
+            <div class="jp-lc-error" id="jp-lc-error" role="status" hidden></div>
+            <div class="jp-lc-footer">
+              <div class="jp-lc-meta-line" id="jp-lc-meta" hidden></div>
               <div class="jp-lc-row-actions" id="jp-lc-row-actions" hidden>
                 <button type="button" class="jp-lc-act-btn" id="jp-lc-replay-btn" title="Nghe lại từ đầu câu bằng giọng gốc trong video" hidden>↺ Nghe lại</button>
                 <button type="button" class="jp-lc-act-btn" id="jp-lc-speak-btn" title="Nghe phát âm câu tiếng Nhật">🔊</button>
@@ -300,8 +301,6 @@
                 <button type="button" class="jp-lc-act-btn" id="jp-lc-copy-btn" title="Sao chép câu song ngữ">📋</button>
               </div>
             </div>
-            <div class="jp-lc-secondary-text" id="jp-lc-secondary" hidden></div>
-            <div class="jp-lc-meta-line" id="jp-lc-meta" hidden></div>
           </div>
         </div>
       `;
@@ -577,6 +576,7 @@
             : this.timeline.active ? (this.timeline.prepared ? 'Bản quét · ' + this.timeline.rows.length + ' câu'
               : 'Đọc trước · 15 giây') : this.timelineOnly ? 'Chờ dữ liệu video · Alt+L để tắt' : this.modelStatus || 'Đang nghe Whisper');
         }
+        this.statusLabel.title = this.statusLabel.textContent;
       }
     }
 
@@ -651,8 +651,10 @@
     clearSegment() {
       this.currentSegment = null;
       this.primaryBox.textContent = 'Đang chờ lời thoại…';
+      this.primaryBox.classList.add('jp-lc-placeholder');
       this.secondaryBox.hidden = true;
       this.metaLine.hidden = true;
+      this.metaLine.dataset.pending = 'false';
       this.errorBanner.hidden = true;
       this.shadow.getElementById('jp-lc-row-actions').hidden = true;
     }
@@ -674,6 +676,7 @@
 
     updateHistoryTranslation(segment, result) {
       if (!this.history.includes(segment)) return;
+      segment.pending = false;
       segment.translatedText = result.translatedText;
       segment.translationProvider = result.provider;
       if (segment.direction === 'ja-vi') segment.vietnameseText = result.translatedText;
@@ -683,7 +686,13 @@
 
     renderSegment(segment, pushToHistory = true) {
       if (!segment || !this.ensureDOM()) return;
+      const reuseSource = segment.direction === 'ja-vi' && this.currentSegment?.direction === 'ja-vi' &&
+        this.currentSegment.sourceText === segment.sourceText && this.lastFurigana === this.config.whisperShowFurigana;
+      this.lastFurigana = this.config.whisperShowFurigana;
       this.currentSegment = segment;
+      this.primaryBox.classList.remove('jp-lc-placeholder');
+      if (!reuseSource) this.primaryBox.scrollTop = 0;
+      this.secondaryBox.scrollTop = 0;
       if (this.errorBanner) this.errorBanner.hidden = true;
       if (segment.warning) this.showError(segment.warning);
 
@@ -709,9 +718,9 @@
       } else {
         // Japanese (or other) spoken -> Japanese interactive line on top, Vietnamese below
         const jpStr = segment.japaneseText || (this.hasJapanese(segment.sourceText) ? segment.sourceText : '');
-        if (jpStr) {
+        if (jpStr && !reuseSource) {
           this.primaryBox.innerHTML = this.buildInteractiveJapaneseHtml(jpStr);
-        } else {
+        } else if (!jpStr) {
           this.primaryBox.innerHTML = `<span class="jp-lc-plain">${this.escapeHtml(segment.sourceText)}</span>`;
         }
 
@@ -724,9 +733,13 @@
       }
 
       if (this.metaLine) {
-        const parts = [];
+        const parts = segment.recovered ? ['Câu đến muộn'] : [];
         this.metaLine.dataset.segment = segment.id || '';
         this.metaLine.dataset.direction = segment.direction || '';
+        this.metaLine.dataset.provider = segment.translationProvider || '';
+        this.metaLine.dataset.recovered = String(Boolean(segment.recovered));
+        this.metaLine.dataset.start = segment.start ?? '';
+        this.metaLine.dataset.end = segment.end ?? '';
         this.metaLine.dataset.pending = String(Boolean(segment.pending));
         if (segment.latencyMs) parts.push(`${this.config.whisperBrowserModel === 'sense-ja' && this.config.whisperPreset === 'browser' ? 'SenseVoice' : 'Whisper'} ${segment.latencyMs} ms`);
         if (segment.speechEndedAt) {
@@ -1000,6 +1013,7 @@
           gap: 8px;
         }
         .jp-lc-card {
+          container-type: inline-size;
           background: rgba(9, 13, 24, 0.88);
           backdrop-filter: blur(14px);
           -webkit-backdrop-filter: blur(14px);
@@ -1011,9 +1025,9 @@
           color: #f8fafc;
         }
         .jp-lc-topbar {
-          display: flex;
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto auto;
           align-items: center;
-          justify-content: space-between;
           gap: 8px;
           padding: 6px 10px;
           background: rgba(15, 23, 42, 0.85);
@@ -1021,7 +1035,6 @@
           cursor: grab;
           touch-action: none;
           user-select: none;
-          flex-wrap: wrap;
         }
         .jp-lc-topbar:active { cursor: grabbing; }
         .jp-lc-status-group {
@@ -1031,6 +1044,20 @@
           font-size: 11px;
           font-weight: 600;
           color: #cbd5e1;
+        }
+        .jp-lc-status-text, .jp-lc-meta-line {
+          white-space: nowrap;
+          text-overflow: ellipsis;
+          overflow: hidden;
+        }
+        #jp-lc-scan-btn { width: 90px; }
+        @container (max-width: 690px) {
+          .jp-lc-topbar { grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+          .jp-lc-controls { grid-column: 1 / -1; justify-content: center; }
+        }
+        @container (max-width: 400px) {
+          .jp-lc-controls button, .jp-lc-dir-group button { padding-inline: 3px; }
+          #jp-lc-scan-btn { width: 78px; }
         }
         .jp-lc-dot {
           width: 8px;
@@ -1094,27 +1121,54 @@
           border-color: #ef4444;
           color: #fecaca;
         }
-        .jp-lc-error {
-          padding: 7px 12px;
-          background: rgba(239, 68, 68, 0.16);
-          border-bottom: 1px solid rgba(239, 68, 68, 0.35);
-          color: #fca5a5;
-          font-size: 12px;
-        }
+        /* Reserve the same space for silence, partial ASR and two languages.
+           Long lines remain scrollable without moving the player controls. */
         .jp-lc-body {
-          padding: 10px 14px 11px;
-          display: flex;
-          flex-direction: column;
-          gap: 6px;
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: 70px 46px 32px;
+          padding: 2px 14px 4px;
         }
-        .jp-lc-primary-row {
+        .jp-lc-primary-text, .jp-lc-secondary-text, .jp-lc-error {
+          grid-column: 1;
+          overflow: auto;
+          scrollbar-width: thin;
+          scrollbar-color: #475569 transparent;
+          overscroll-behavior: contain;
+          align-content: safe center;
+        }
+        .jp-lc-body:has(#jp-lc-meta[data-pending="true"]):has(#jp-lc-secondary[hidden]):has(#jp-lc-error[hidden])::after {
+          content: "Đang dịch…";
+          grid-area: 2 / 1;
+          align-self: center;
+          text-align: center;
+          color: #a5b4c8;
+          font-size: 13px;
+          opacity: 0;
+          animation: jp-lc-wait .1s .25s forwards;
+        }
+        @keyframes jp-lc-wait { to { opacity: 1; } }
+        .jp-lc-error {
+          grid-row: 2;
+          padding: 4px 8px;
+          border-radius: 6px;
+          background: #331c28;
+          color: #fecaca;
+          font-size: 12px;
+          line-height: 1.45;
+          text-align: center;
+          overflow-wrap: anywhere;
+        }
+        .jp-lc-footer {
+          grid-row: 3;
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 10px;
+          gap: 8px;
+          border-top: 1px solid rgba(148, 163, 184, 0.16);
         }
         .jp-lc-primary-text {
-          flex: 1;
+          grid-row: 1;
           min-width: 0;
           overflow-wrap: anywhere;
           font-size: 18.5px;
@@ -1152,20 +1206,20 @@
           pointer-events: none;
         }
         .jp-lc-row-actions {
+          margin-left: auto;
           display: flex;
           align-items: center;
           gap: 5px;
           flex-shrink: 0;
         }
         .jp-lc-secondary-text {
+          grid-row: 2;
           overflow-wrap: anywhere;
           font-size: 14.5px;
           line-height: 1.45;
           color: #fde68a;
           text-align: center;
           user-select: text;
-          padding-top: 2px;
-          border-top: 1px solid rgba(255, 255, 255, 0.06);
         }
         .jp-lc-meta-line {
           font-size: 10.5px;

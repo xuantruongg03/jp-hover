@@ -581,10 +581,20 @@ chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
       !/^https:\/\/([a-z0-9-]+\.)*youtube\.com\/(?:watch|results)?(?:[?#]|$)/i.test(change.url || tab.url)) return;
   changeCaptionSession(async () => {
     const { jpSettings } = await chrome.storage.local.get('jpSettings');
-    if (liveCaptionState.active || jpSettings?.whisperBrowserModel !== 'sense-ja' ||
-        !JPConstants.autoYouTubeEnabled(jpSettings)) return;
+    if (liveCaptionState.active || !jpSettings || !JPConstants.autoYouTubeEnabled(jpSettings)) return;
+    const prepareTranslation = jpSettings.whisperShowTranslation !== false &&
+      !['online', 'phrases'].includes(jpSettings.whisperBrowserTranslation);
+    if (jpSettings.whisperBrowserModel !== 'sense-ja' &&
+        (!prepareTranslation || !await globalThis.caches?.has('transformers-cache'))) return;
     await ensureOffscreenDocument();
-    await chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_PREPARE_SENSE' });
+    await chrome.runtime.sendMessage({
+      target: 'offscreen', action: 'OFFSCREEN_PREPARE_YOUTUBE', prepareTranslation,
+      config: {
+        whisperBrowserModel: jpSettings.whisperBrowserModel || 'tiny',
+        whisperBrowserDevice: jpSettings.whisperBrowserDevice || 'auto',
+        whisperDirection: jpSettings.whisperDirection || 'ja-vi'
+      }
+    });
   });
 });
 
@@ -678,7 +688,7 @@ async function translateLiveCaptionText(text, sourceLang, targetLang, config = {
         return { warning: 'Ngoài phạm vi mẫu câu. Chọn dịch tự động để dịch câu tự do.' };
       }
       if (result?.skipped) return result;
-      if (result?.empty) return { translatedText: '', provider: '' };
+      if (result?.empty) return { warning: 'Bộ dịch không trả về nội dung cho câu này.' };
       if (result?.lineError) return { warning: 'Không dịch được câu này. Đang tiếp tục với câu sau.' };
       if (result?.translatedText) {
         const out = { translatedText: result.translatedText, provider: result.provider };
@@ -693,7 +703,7 @@ async function translateLiveCaptionText(text, sourceLang, targetLang, config = {
         }
       }
     } catch (_) {}
-    return { warning: 'Không nạp được gói dịch. Kiểm tra mạng và bật lại phụ đề hoặc chọn dịch trực tuyến.' };
+    return { warning: 'Không nạp được gói dịch. Mở cài đặt phụ đề → Cài bộ dịch M2M100 rồi bật lại phụ đề.' };
   }
 
   const useAi = Boolean(config.whisperUseAiTranslation);

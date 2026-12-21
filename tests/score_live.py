@@ -42,10 +42,18 @@ def score(report, transcripts):
         edits = distance(ref, hyp)
         print("Character error rate", edits, "/", len(ref), f"= {edits / len(ref):.1%}")
     if autoplay:
+        timed = [row for row in rows if "translatedAt" in row and "start" in row and "end" in row]
+        if timed:
+            timings("From cue onset to translation (ms)", (round(1000 * (r["translatedAt"] - r["start"])) for r in timed))
+            print("Translated before cue end and within 1 second",
+                  sum(0 <= r["translatedAt"] - r["start"] < 1 and r["translatedAt"] < r["end"] for r in timed),
+                  "of", len(rows))
         print("Playback ended", report["ended"], "player changes", report["events"], "tab captures", report["captures"])
         return
     timings("Recognition (ms)", (int(re.search(r" (\d+) ms", r["status"])[1]) for r in rows))
     timings("From VAD to current line (ms)", (int(re.search(r"cuối đoạn (\d+) ms", r["status"])[1]) for r in rows))
+    timings("From VAD to final translation (ms)", (
+        int(re.search(r"cuối đoạn (\d+) ms", r["status"])[1]) for r in rows if r.get("translation")))
     if len(rows) == len(report["ends"]):
         timings("From reference end to translation (ms)", (r["delayMs"] for r in rows if "delayMs" in r))
 

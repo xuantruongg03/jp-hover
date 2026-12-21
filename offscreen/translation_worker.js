@@ -17,14 +17,22 @@ function reportProgress({ file, status, loaded, total, progress }) {
   self.postMessage({ status: overall === 100 ? 'Đang khởi tạo bộ dịch…' : 'Đang nạp gói dịch · ' + overall + '%' });
 }
 
-self.onmessage = async ({ data: { direction, text, stream } }) => {
+self.onmessage = async ({ data: { direction, text, stream, prime } }) => {
   try {
     translator ??= await pipeline('translation', 'Xenova/m2m100_418M', {
       device: 'wasm',
       dtype: 'q8',
       progress_callback: reportProgress
     });
-    if (!text) return self.postMessage({ ready: true });
+    if (!text) {
+      // Only prime a cached model on YouTube standby. Initialize the encoder
+      // and cached decoder before speech arrives, without reading page text.
+      if (prime) {
+        const [src_lang, tgt_lang] = direction === 'vi-ja' ? ['vi', 'ja'] : ['ja', 'vi'];
+        await translator('。', { src_lang, tgt_lang, num_beams: 1, max_new_tokens: 3 });
+      }
+      return self.postMessage({ ready: true });
+    }
     const [src_lang, tgt_lang] = direction.split('-');
     // Stream only to the live overlay. The history, cache and timed
     // captions receive only the complete output of the same inference.

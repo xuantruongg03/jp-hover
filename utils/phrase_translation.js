@@ -6,6 +6,15 @@
     明日: 'ngày mai', 明後日: 'ngày kia', 毎日: 'mỗi ngày', 毎朝: 'mỗi sáng', 毎晩: 'mỗi tối',
     来週: 'tuần sau', 先週: 'tuần trước', 来年: 'năm sau', 今: 'bây giờ', いつ: 'khi nào'
   }));
+  // A pause after a time expression or discourse marker often produces
+  // a complete ASR fragment. Preserve its unfinished nature in Vietnamese.
+  const leadIns = new Map(Object.entries({
+    今までで: 'từ trước đến nay', これまでで: 'cho đến nay', 今までのところ: 'tính đến lúc này',
+    これからは: 'từ giờ trở đi', その後は: 'sau đó', その前に: 'trước đó',
+    例えば: 'ví dụ', たとえば: 'ví dụ', つまり: 'nói cách khác', 要するに: 'tóm lại',
+    結論から言うと: 'nói ngắn gọn', 全部合わせて: 'tính tất cả', ひっくるめて: 'tính chung tất cả',
+    引っ括めて: 'tính chung tất cả', 全部ひっくるめて: 'tính chung tất cả'
+  }));
   const places = new Map(Object.entries({
     ここ: 'đây', そこ: 'đó', あそこ: 'đằng kia', どこ: 'đâu', 何処: 'đâu',
     うち: 'nhà', 家: 'nhà', 駅: 'nhà ga', 学校: 'trường', 会社: 'công ty', 大学: 'trường đại học',
@@ -62,6 +71,12 @@
     const phrase = clean.replace(/\s+/gu, '').replace(/[。?!]+$/u, '');
     if (!phrase || phrase.length > 64) return '';
     if (fixed.has(phrase)) return fixed.get(phrase);
+    const lead = /^(?:(?:えー?と?|あの|まあ|うーん)[、?]?)?(?:(じゃあ?|では|それじゃあ?)(?:さあ?|ね)?、?)?([ぁ-ヿ一-龯]+)$/u.exec(phrase);
+    if (lead && !question && leadIns.has(lead[2])) {
+      const part = leadIns.get(lead[2]);
+      return (lead[1] ? 'Vậy thì, ' + part : part[0].toUpperCase() + part.slice(1)) + '…';
+    }
+    if (!question && /^(?:え、?)?(?:じゃあ?|では|それじゃあ?)(?:さあ?)?$/u.test(phrase)) return 'Vậy thì…';
     // Only match complete questions. Preserve the quoted Japanese term
     // when the speaker asks what it means rather than using its gloss.
     const meaning = /^([ぁ-ヿ一-龯ー]{1,16})(?:って|とは)(?:どういう){1,2}意味(?:ですか)?$/u.exec(phrase);
@@ -74,6 +89,8 @@
           (phrase.startsWith('今までで') ? ' từ trước đến nay' : ''), true);
       }
     }
+    const whereBest = /^(?:どこ|何処)(?:が|で)?(?:一番|1番)(.+?)(?:い|かった)(?:ですか|の)?$/u.exec(phrase);
+    if (whereBest && adjectives.has(whereBest[1])) return sentence('nơi nào ' + adjectives.get(whereBest[1]) + ' nhất', true);
     const location = /^(.+?)(?:は|って)どこ(?:ですか)?$/u.exec(phrase);
     if (location && places.has(location[1])) return sentence(places.get(location[1]) + ' ở đâu', true);
     if (/^(どこ|何処)(ですか)?$/u.test(phrase)) return 'Ở đâu?';

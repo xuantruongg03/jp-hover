@@ -6,7 +6,11 @@ class CaptionTimeline {
     this.scans = new WeakMap();
     this.active = false;
     this.onSeek = () => {
-      if (this.scanner) return this.clearLine();
+      this.opening = null;
+      if (this.scanner) {
+        this.scanner.seeked = true;
+        return this.clearLine();
+      }
       this.clearLine();
       if (this.prepared) return this.syncPrepared();
       this.notifySource();
@@ -45,6 +49,8 @@ class CaptionTimeline {
     this.overlay.clearSegment();
     this.active = true;
     this.scanner = scan;
+    this.opening = null;
+    this.openingSeen = 0;
     this.rows = scan.rows;
     this.tick();
     this.overlay.syncControlsUI();
@@ -107,6 +113,7 @@ class CaptionTimeline {
     this.lastCue = null;
     this.firstRow = null;
     this.rows = null;
+    this.opening = null;
     this.busy = null;
     this.translationSeconds = 0;
     if (this.active) {
@@ -168,8 +175,9 @@ class CaptionTimeline {
       scan.automatic = true;
       // A cold extension may be ready a fraction of a second after playback.
       // Include the opening syllables without seeking the visible player.
-      if (this.overlay.timelineOnly && video.currentTime < 1.5) {
-        scan.start = scan.cursor = Math.max(packet.start, 0);
+      if (this.overlay.timelineOnly && video.currentTime < 5) {
+        const first = packet.start > 0.05 ? scan.packet(0) : packet;
+        if (first && first.start <= 0.05) scan.start = scan.cursor = first.start;
       }
       this.startScan(scan);
     }
@@ -317,8 +325,36 @@ class CaptionTimeline {
       if (this.rows[mid].start <= now) lo = mid + 1;
       else hi = mid;
     }
-    const current = lo > 0 && this.rows[lo - 1].end > now ? this.rows[lo - 1] : null;
-    const boundary = Math.min(current?.end ?? Infinity, this.rows[lo]?.start ?? Infinity);
+    let current = lo > 0 && this.rows[lo - 1].end > now ? this.rows[lo - 1] : null;
+    // Save late opening cues for replay, but never displace a current cue.
+    // Inspect each new ASR row once, and only during uninterrupted startup.
+    let first = current ? lo - 1 : lo;
+    if (this.scanner?.keepOpening?.(now)) first = Math.min(first, this.openingSeen);
+    const config = this.overlay.config;
+    if (config.whisperShowTranslation !== false && config.whisperBrowserTranslation !== 'online') {
+      // The local phrase table remains available while the worker loads.
+      for (let i = first; i < this.rows.length && this.rows[i].start <= now + 15; ++i) {
+        const row = this.rows[i];
+        if (row.result || row.checked || (row.language || this.language) !== 'ja' || row.text.length > 500) continue;
+        row.checked = true;
+        const phrase = globalThis.translatePhrase?.(row.text);
+        if (phrase) row.result = { translatedText: phrase, provider: 'Mẫu câu' };
+      }
+    }
+    if (current || now >= this.openingUntil) this.opening = null;
+    if (this.scanner?.keepOpening?.(now)) {
+      while (this.openingSeen < lo) {
+        const row = this.rows[this.openingSeen++];
+        if (row.end > now) continue;
+        if (current || row !== this.rows[lo - 1]) this.display(row, true);
+        else {
+          this.opening = row;
+          this.openingUntil = now + 1.25;
+        }
+      }
+    }
+    if (this.opening) current = this.opening;
+    const boundary = Math.min(this.opening ? this.openingUntil : current?.end ?? Infinity, this.rows[lo]?.start ?? Infinity);
     this.scheduleTick(boundary - now);
     if (this.current !== current) {
       if (!current) this.clearLine();
@@ -342,7 +378,15 @@ class CaptionTimeline {
       }
       fallback ??= row;
     }
-    if (fallback) this.translate(fallback);
+    if (fallback) return this.translate(fallback);
+    // Fill small gaps in replay history once current and upcoming cues
+    // are ready. Never request an entire skipped range after a seek.
+    for (let i = lo - 1; i >= Math.max(0, lo - 8); --i) {
+      const row = this.rows[i];
+      if (row.segment && !row.result && row.text.length <= 500 && row.end >= now - 20) {
+        return this.translate(row);
+      }
+    }
   }
 
   async translate(row) {
@@ -366,25 +410,28 @@ class CaptionTimeline {
     }
     if (this.overlay.isPaused && this.current === row) this.current = null;
     if (this.current === row && !this.overlay.isPaused && !this.video.seeking &&
-        this.video.currentTime >= row.start && this.video.currentTime < row.end) {
+        this.video.currentTime >= row.start && (this.video.currentTime < row.end || this.opening === row)) {
       this.display(row);
     } else if (row.segment && row.result.translatedText) {
       this.overlay.updateHistoryTranslation(row.segment, row.result);
     }
+    this.tick();
   }
 
-  display(row) {
+  display(row, historyOnly = false) {
     const ja = (row.language || this.language) === 'ja';
     const result = row.result || {};
     const translated = result.translatedText || '';
     const segment = {
       session: this.session, direction: ja ? 'ja-vi' : 'vi-ja', sourceText: row.text,
-      mediaKey: this.scanKey, start: row.start, end: row.end,
+      pending: !row.result && this.overlay.config.whisperShowTranslation !== false && row.text.length <= 500,
+      recovered: this.opening === row, mediaKey: this.scanKey, start: row.start, end: row.end,
       capturedAt: Date.now(), japaneseText: ja ? row.text : translated,
       vietnameseText: ja ? translated : row.text, translatedText: translated,
       translationProvider: result.provider, warning: result.warning
     };
     if (!row.result) row.segment = segment;
-    this.overlay.renderSegment(segment);
+    if (historyOnly) this.overlay.rememberSegment(segment);
+    else this.overlay.renderSegment(segment);
   }
 }

@@ -22,6 +22,7 @@ function setup() {
   const Timeline = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../content/caption_timeline.js'), 'utf8') +
     '\nCaptionTimeline', {
       performance: { now: () => now }, location: { hostname: 'www.youtube.com', pathname: '/watch', search: '?v=x' },
+      translatePhrase: require('../utils/phrase_translation.js'),
       AudioTranscriptScan: Scan, document: { querySelector: () => null }, setTimeout(callback, delay) { nextTick = { callback, delay }; return nextTick; },
       clearTimeout(timer) { if (timer === nextTick) nextTick = null; },
       chrome: { runtime: { sendMessage: async msg => {
@@ -107,4 +108,48 @@ test('prepared lines follow the onset at double speed, wait through buffering, a
   assert.deepEqual(rendered, ['日本語']);
   timeline.stop();
   assert.equal(nextTick(), null);
+});
+
+test('cold startup recovers early speech without overwriting a newer cue or replaying it after seek', () => {
+  const { timeline, video } = setup();
+  const shown = [], saved = [];
+  timeline.overlay.renderSegment = row => shown.push(row);
+  timeline.overlay.rememberSegment = row => saved.push(row);
+  video.currentTime = 0;
+  video.packet = { start: 0 };
+  timeline.sync(video);
+  timeline.scanner.keepOpening = () => !timeline.scanner.seeked;
+  video.currentTime = 4;
+  const cue = (start, end, text) => ({ start, end, text, language: 'ja', result: { translatedText: text } });
+  timeline.rows.push(cue(0, 1, '一'));
+  timeline.tick();
+  assert.ok(shown[0].recovered);
+  assert.equal(shown[0].start, 0);
+  timeline.rows.push(cue(1, 2, '二'), cue(3, 5, '三'));
+  timeline.tick();
+  assert.deepEqual(shown.map(row => row.sourceText), ['一', '三']);
+  assert.deepEqual(saved.map(row => row.sourceText), ['二']);
+  timeline.onSeek();
+  video.currentTime = 6;
+  timeline.tick();
+  assert.equal(shown.length, 2);
+  assert.equal(saved.length, 1);
+});
+
+test('a pending model translation cannot block a recognized phrase or replace aligned subtitles', () => {
+  const { timeline, video, translations } = setup();
+  const displayed = [];
+  timeline.overlay.renderSegment = row => displayed.push(row.translatedText);
+  timeline.sync(video);
+  timeline.endScan({ start: 0, end: 20, rows: [
+    { start: 4, end: 6, text: '日本語', language: 'ja' },
+    { start: 6, end: 8, text: '水をください', language: 'ja' },
+    { start: 8, end: 10, text: '水をください', language: 'ja', result: { translatedText: 'Cho mình nước nhé.' } }
+  ] });
+  video.currentTime = 6;
+  timeline.tick();
+  video.currentTime = 8;
+  timeline.tick();
+  assert.deepEqual(displayed, ['', 'Cho tôi nước.', 'Cho mình nước nhé.']);
+  assert.equal(translations.length, 1);
 });

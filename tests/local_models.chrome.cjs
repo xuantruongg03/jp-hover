@@ -40,6 +40,24 @@ benchmark(async ({ ctx, sw }) => {
   await input.setInputFiles([fake('model.int8.onnx'), fake('tokens.txt')]);
   await page.waitForFunction(() => document.querySelector('#status').textContent.includes('tệp bị hỏng'));
   assert.equal(await page.evaluate(async () => (await (await caches.open('zyno-short-whisper-v1')).keys()).length), 0);
+  await page.locator('#model').selectOption('m2m100');
+  await page.waitForFunction(() => document.querySelector('#status').textContent === 'Chưa lưu gói này.');
+  assert.equal(await page.locator('#install').isVisible(), true);
+  const files = await page.locator('#links a').allTextContents();
+  assert.equal(files.length, 6);
+  await input.setInputFiles(files.map(fake));
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('tệp bị hỏng'));
+  assert.equal(await page.evaluate(async () => (await (await caches.open('transformers-cache')).keys()).length), 0);
+  const downloaded = [];
+  await page.route('https://github.com/baijunjie/realtime-translator/releases/download/models-v1/*', route => {
+    downloaded.push(route.request().url().split('/').pop());
+    return route.fulfill({ contentType: 'application/octet-stream', body: 'corrupt data' });
+  });
+  await page.locator('#install').click();
+  await page.waitForFunction(() => !document.querySelector('#install').disabled &&
+    document.querySelector('#status').textContent.includes('tệp bị hỏng'));
+  assert.deepEqual(downloaded, files);
+  assert.equal(await page.evaluate(async () => (await (await caches.open('transformers-cache')).keys()).length), 0);
   assert.deepEqual(errors, []);
   console.log('Passed model settings persistence, direction, missing files and checksum rejection.');
 }).catch(e => { console.error(e); process.exitCode = 1; });

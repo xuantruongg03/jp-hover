@@ -33,3 +33,14 @@ test('spoken comparison and quoted-word questions require a complete supported c
   assert.equal(translate('今までで一番面白い映画は'), '');
   assert.equal(translate('努力ってどういう意味か説明します。'), '');
 });
+
+test('discourse markers tolerate fillers, leave continued sentences to the translator', () => {
+  assert.equal(translate('え、では、例えば。'), 'Vậy thì, ví dụ…');
+  assert.equal(translate('どこが一番暑いですか？'), 'Nơi nào nóng nhất?');
+  assert.equal(translate('どこが一番暑いか教えてください。'), '');
+  assert.equal(translate('それじゃあさ。'), 'Vậy thì…');
+  assert.equal(translate('まあ、全部合わせて。'), 'Tính tất cả…');
+  assert.equal(translate('じゃあね、これからは。'), 'Vậy thì, từ giờ trở đi…');
+  assert.equal(translate('あの、これからは学校へ行きます。'), '');
+  assert.equal(translate('全部合わせていくらですか？'), '');
+});

@@ -83,7 +83,7 @@ class AudioTranscriptScan {
       const now = this.video.currentTime;
       if (now < this.start - 0.2 || now >= this.end) return this.cancel();
       // A seek can jump past many clusters. Never request their media again.
-      const at = Math.max(this.cursor, now);
+      const at = this.keepOpening(this.cursor) ? this.cursor : Math.max(this.cursor, now);
       const packet = this.packet(at);
       if (!packet || packet.start === previousStart || packet.start > at + 1) {
         if (previousStart === undefined) return this.unavailable();
@@ -153,6 +153,12 @@ class AudioTranscriptScan {
     }
   }
 
+  // A cold model can become ready after the first sentence. Keep only a
+  // short, contiguous opening buffer. Never chase old packets across seeks.
+  keepOpening(at) {
+    return this.automatic && !this.seeked && this.start < 1.5 && at < 10 && this.video.currentTime < 10;
+  }
+
   async flush() {
     const count = this.samples;
     const speech = count - this.quiet;
@@ -163,7 +169,7 @@ class AudioTranscriptScan {
     const start = this.speechStart;
     const end = Math.min(this.end, start + Math.max(0.65, count / 16000));
     // Do not queue an hour of catch-up work after a seek or a slow cold start.
-    if (!this.video.paused && this.video.currentTime > end + 0.2) return;
+    if (!this.video.paused && this.video.currentTime > end + 0.2 && !this.keepOpening(start)) return;
     const samples = ZynoAudioUtils.concatFloat32Arrays(frames);
     const bytes = new Uint8Array(Int16Array.from(samples, x => Math.round(Math.max(-1, Math.min(1, x)) * 32767)).buffer);
     let binary = '';
@@ -171,7 +177,7 @@ class AudioTranscriptScan {
     const pcm = btoa(binary);
     let result;
     do {
-      if (!this.video.paused && this.video.currentTime > end + 0.2) return;
+      if (!this.video.paused && this.video.currentTime > end + 0.2 && !this.keepOpening(start)) return;
       result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm });
       if (result?.retry) await this.wait(80);
       if (this.done) return;
