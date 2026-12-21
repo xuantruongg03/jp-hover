@@ -38,6 +38,19 @@ Phát liền hai vòng 27 tệp qua cùng một phiên Chrome, khoảng cách gi
 
 Đối chiếu lời gốc sau khi chuẩn hóa dấu câu và khoảng trắng. Chấp nhận biến thể chính tả ghi rõ trong tệp tham chiếu. Bản dịch tiếng Việt phải khớp hoàn toàn. Thiếu dòng, thiếu bản dịch hoặc trễ từ 1.000 ms trở lên đều làm phép thử thất bại. Lượt tự động trên dùng cùng bảng mẫu, chưa đo được hiệu năng dịch máy.
 
+### Đọc trước âm thanh
+
+Khi có dữ liệu âm thanh phía trước vị trí phát, tiện ích nhận dạng trước rồi dịch các câu sắp đến trong phạm vi 15 giây. Khi quét, mô hình được nghe lại tối đa 280 ms trước khi âm lượng vượt ngưỡng để tránh mất phụ âm nhỏ. Mốc hiển thị được tính riêng theo lúc bắt đầu có tiếng. Tiện ích hẹn lần kiểm tra tiếp theo theo tốc độ phát và mốc chuyển câu, rồi đọc lại `video.currentTime` để tránh chạy trước video khi bị đứng hình.
+
+**Cách thử trên Chrome 159.** Ghép các tệp 15, 16, 18, 20, 25, 26 do `tests/make_live_clips.py` tạo, thêm một giây im lặng trước câu đầu và sau mỗi tệp, mã hóa thành video MP4/AAC dài 16,098 giây. Mở dưới dạng Blob cùng nguồn, không gắn phụ đề. Nạp SenseVoice và chọn Mẫu câu Nhật → Việt. Giữ video ở giây 0, bấm **Quét nền**, chờ quét xong rồi phát ở tốc độ 1×. Dùng `MutationObserver` ghi thời gian video khi cả lời gốc và bản dịch có trong DOM. Trừ đi thời gian mẫu PCM đầu tiên của câu có biên độ tuyệt đối từ 0,012. Số âm nghĩa là chữ hiện sớm.
+
+| Lượt | Thời gian quét khi tạm dừng | Đúng cả hai dòng | Độ lệch từng câu so với đầu lời nói (ms) |
+| --- | ---: | ---: | --- |
+| 1 | 2.917 ms | 6/6 | +3, −5, −2, +1, −4, −11 |
+| 2 | 2.921 ms | 6/6 | +2, −5, −2, +2, +1, −11 |
+
+Cùng video khi chỉ nghe trực tiếp, cả 6 bản dịch xuất hiện sau khi **dứt lời** 581–724 ms. Quét trước chuyển thời gian xử lý sang lúc chuẩn bị. Sai lệch trên đo theo đồng hồ video, chưa tính độ trễ loa hoặc vẽ màn hình. Kết quả chỉ áp dụng cho sáu câu tổng hợp đã có mẫu dịch, chưa xác minh trên YouTube thật, hội thoại tự do hoặc máy có tốc độ khác.
+
 ### Hội thoại thật
 
 Dùng năm tệp 6–10 của [mẫu hội thoại qua điện thoại của Nexdata](https://github.com/Nexdata-AI/500-Hours-Japanese-Conversational-Speech-by-Mobile-Phone/tree/1db49d75e6250d00c67218f5f9cd951d307ba104), tổng cộng 23,48 giây. Người nói trao đổi về chuyến du lịch đáng nhớ. So sánh toàn bộ phần chép lời nối theo thứ tự phát với 142 ký tự tham chiếu. Tỷ lệ lỗi ký tự (CER) là số thao tác chèn, xóa, thay thế chia cho độ dài tham chiếu sau khi chuẩn hóa NFKC, bỏ khoảng trắng và dấu câu. Khác cách viết kana, kanji, chữ số hoặc nói lặp vẫn có thể bị tính là lỗi. CER chỉ đánh giá lời gốc.
@@ -108,7 +121,7 @@ Thử giảm khoảng căn đầu vào từ 400 ms xuống 200 ms trong bản sa
 
 **Những kiểm tra khác**
 
-- 55/55 kiểm thử Node.js đạt, không bỏ qua bài nào. Bao gồm hai tần số 44,1 và 48 kHz, hàng chờ, chuyển nguồn, dừng, đổi chiều, nạp trước, dự phòng CPU, lịch sử và gói dịch chậm. Bài kiểm tra phần dịch tạm dùng TextStreamer thật với token giả lập.
+- 57/57 kiểm thử Node.js đạt, không bỏ qua bài nào. Bao gồm hai tần số 44,1 và 48 kHz, hàng chờ, chuyển nguồn, dừng, đổi chiều, nạp trước, dự phòng CPU, lịch sử và gói dịch chậm. Hai bài về đọc trước kiểm tra âm đầu nhỏ nằm giữa hai gói âm thanh và đồng bộ khi phát 2×, đứng hình hoặc tạm dừng. Bài kiểm tra phần dịch tạm dùng TextStreamer thật với token giả lập.
 - Hai mô hình Whisper nhanh chọn đúng chiều Việt → Nhật rồi Nhật → Việt trong cùng phiên. Bài này xác minh định tuyến, chưa xác minh đúng nghĩa câu tiếng Việt. Đoạn Nhật liên tục 8,16 giây cho 5 đoạn văn bản với Base nhanh, có lỗi nhận từ và không có bản dịch. Đoạn Việt dài 3,74 giây cho 2 đoạn, có một lần chờ 221 ms và nhận diện tới 1.574 ms.
 - Kiểm tra Chrome qua hồ sơ riêng đã qua các kịch bản phát liên tục, tạm dừng, chuyển tab, toàn màn hình, phụ đề theo thời gian, tra từ, lưu cài đặt mô hình và từ chối tệp thiếu hoặc sai SHA-256. Hai bài audio_scan dùng mô phỏng đầu ra mô hình và luồng thu. Biến thể YouTube dùng gói âm thanh thử từ máy.
 - Câu 今日は何を食べますか từng không có bản dịch khi thiếu bộ dịch máy. Phiên bản hiện tại có thể dịch bằng mẫu câu. Không dùng câu này để nghiệm thu M2M100.

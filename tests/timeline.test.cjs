@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 function setup() {
   const translations = [], rendered = [], historyUpdates = [];
-  let now = 0;
+  let now = 0, nextTick;
   const player = { matches: () => false };
   const video = {
     currentTime: 4, duration: 100, currentSrc: 'blob:video', isConnected: true, playbackRate: 1,
@@ -22,7 +22,8 @@ function setup() {
   const Timeline = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../content/caption_timeline.js'), 'utf8') +
     '\nCaptionTimeline', {
       performance: { now: () => now }, location: { hostname: 'www.youtube.com', pathname: '/watch', search: '?v=x' },
-      AudioTranscriptScan: Scan, document: { querySelector: () => null }, setInterval: () => 1, clearInterval() {},
+      AudioTranscriptScan: Scan, document: { querySelector: () => null }, setTimeout(callback, delay) { nextTick = { callback, delay }; return nextTick; },
+      clearTimeout(timer) { if (timer === nextTick) nextTick = null; },
       chrome: { runtime: { sendMessage: async msg => {
         if (msg.action === 'LIVE_CAPTION_CUE') {
           return new Promise(resolve => translations.push({ text: msg.text, resolve }));
@@ -36,7 +37,7 @@ function setup() {
     renderSegment(segment) { rendered.push(segment.sourceText); },
     updateHistoryTranslation(segment, result) { historyUpdates.push([segment.sourceText, result.translatedText]); }
   };
-  return { timeline: new Timeline(overlay), video, translations, rendered, historyUpdates, advance(ms) { now += ms; } };
+  return { timeline: new Timeline(overlay), nextTick: () => nextTick, video, translations, rendered, historyUpdates, advance(ms) { now += ms; } };
 }
 
 test('auto scan waits for eligible buffered YouTube audio and respects manual stop', async () => {
@@ -80,4 +81,30 @@ test('late translation updates history, and a slow translator prepares the next 
   video.paused = true;
   timeline.tick();
   assert.equal(translations[2].text, '二');
+});
+
+test('prepared lines follow the onset at double speed, wait through buffering, and stop cleanly', () => {
+  const { timeline, video, rendered, nextTick } = setup();
+  timeline.sync(video);
+  video.currentTime = 3.9;
+  video.playbackRate = 2;
+  timeline.endScan({ start: 0, end: 30, rows: [
+    { start: 4, end: 5, text: '日本語', language: 'ja', result: { translatedText: 'Tiếng Nhật' } }
+  ] });
+  assert.deepEqual(rendered, []);
+  assert.ok(nextTick().delay >= 50 && nextTick().delay <= 51);
+  nextTick().callback(); // Stalled video clock.
+  assert.deepEqual(rendered, []);
+  video.currentTime = 4;
+  nextTick().callback();
+  assert.deepEqual(rendered, ['日本語']);
+  video.currentTime = 4.96;
+  nextTick().callback();
+  assert.ok(nextTick().delay >= 20 && nextTick().delay <= 21);
+  video.paused = true;
+  nextTick().callback();
+  assert.equal(nextTick().delay, 100);
+  assert.deepEqual(rendered, ['日本語']);
+  timeline.stop();
+  assert.equal(nextTick(), null);
 });

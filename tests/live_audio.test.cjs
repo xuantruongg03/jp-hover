@@ -263,3 +263,32 @@ test('SenseVoice preserves a hesitation after a short opening word', async () =>
   audio(220, 0);
   assert.equal(jobs.length, 1);
 });
+
+test('read-ahead keeps quiet consonants across packets without moving the cue to the start of the pre-roll', async () => {
+  const requests = [];
+  const Scan = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../content/audio_scan.js'), 'utf8') +
+    '\nAudioTranscriptScan', {
+      AbortController, btoa, ZynoAudioUtils, location: { hostname: 'www.youtube.com' },
+      chrome: { runtime: { async sendMessage(msg) {
+        requests.push(Buffer.from(msg.pcm, 'base64'));
+        return { text: '昨日', language: 'ja' };
+      } } }
+    });
+  const scan = new Scan({
+    video: { currentTime: 0, duration: 60, paused: true },
+    overlay: { config: { whisperBrowserModel: 'sense-ja' }, syncControlsUI() {} },
+    direction: 'ja-vi', tick() {}
+  });
+  const packet = pcm => ({ getChannelData: () => pcm, numberOfChannels: 1 });
+  const first = new Float32Array(16640);
+  first.fill(0.005, 16000);
+  await scan.consume(packet(first), 0);
+  const second = new Float32Array(16000);
+  second.fill(0.1, 0, 8000);
+  await scan.consume(packet(second), 1.04);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].length, (4480 + 8000 + 5760) * 2);
+  assert.equal(requests[0].readInt16LE((4480 - 640) * 2), 164);
+  assert.equal(scan.rows[0].start, 1);
+  assert.ok(Math.abs(scan.rows[0].end - 1.86) < 0.00001);
+});

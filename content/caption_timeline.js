@@ -41,12 +41,12 @@ class CaptionTimeline {
   async startScan(scan) {
     this.busy = null;
     this.current = null;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     this.overlay.clearSegment();
     this.active = true;
     this.scanner = scan;
     this.rows = scan.rows;
-    this.timer = setInterval(() => this.tick(), 100);
+    this.tick();
     this.overlay.syncControlsUI();
     const ready = await this.notifySource();
     if (this.scanner !== scan) return;
@@ -55,7 +55,7 @@ class CaptionTimeline {
   }
 
   endScan(prepared) {
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     if (!prepared) {
       this.busy = null;
       this.retryAfter = Date.now() + 8000;
@@ -73,7 +73,6 @@ class CaptionTimeline {
     this.notifySource();
     this.overlay.syncControlsUI();
     if (prepared) {
-      this.timer = setInterval(() => this.tick(), 100);
       this.tick();
     }
   }
@@ -96,7 +95,7 @@ class CaptionTimeline {
   stop() {
     this.scanner?.cancel();
     this.prepared = null;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     this.video?.removeEventListener('seeking', this.onSeek);
     if (this.enabledTrack?.mode === 'hidden') this.enabledTrack.mode = 'disabled';
     if (this.enabledTarget?.mode === 'hidden') this.enabledTarget.mode = 'disabled';
@@ -285,14 +284,26 @@ class CaptionTimeline {
       this.notifySource();
       this.clearLine();
       this.overlay.syncControlsUI();
-      this.timer = setInterval(() => this.tick(), 100);
     }
     this.tick();
   }
 
+  // Keep a single timer. Near a prepared cue, wake at its media timestamp
+  // instead of waiting for the next 100 ms poll. Recheck the media clock
+  // on every wake so buffering and speed changes never advance the text.
+  scheduleTick(until = Infinity) {
+    const rate = this.video.playbackRate;
+    const delay = this.video.paused || !(rate > 0) ? 100 : Math.min(100, Math.max(8, Math.ceil(until * 1000 / rate)));
+    this.timer = setTimeout(() => this.tick(), delay);
+  }
+
   tick() {
+    clearTimeout(this.timer);
     if (this.prepared) this.syncPrepared();
-    if (!this.active || this.overlay.isPaused || this.video.seeking || !this.video.isConnected) return;
+    if (!this.video || (!this.active && !this.prepared)) return;
+    if (!this.active || this.overlay.isPaused || this.video.seeking || !this.video.isConnected) {
+      return this.scheduleTick();
+    }
     const now = this.video.currentTime;
     let lo = 0, hi = this.rows.length;
     while (lo < hi) {
@@ -301,6 +312,8 @@ class CaptionTimeline {
       else hi = mid;
     }
     const current = lo > 0 && this.rows[lo - 1].end > now ? this.rows[lo - 1] : null;
+    const boundary = Math.min(current?.end ?? Infinity, this.rows[lo]?.start ?? Infinity);
+    this.scheduleTick(boundary - now);
     if (this.current !== current) {
       if (!current) this.clearLine();
       else {
