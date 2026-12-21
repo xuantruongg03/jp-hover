@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gói nghe ngoại tuyến · ZYNO Nihon</title>
+<style>
+  :root { color-scheme: light dark; font: 17px/1.55 system-ui; }
+  main { max-width: 40rem; margin: 6vh auto; padding: 1rem; }
+  h1 { font-size: 1.65rem; }
+  li { margin: 1rem 0; }
+  select, button, input { font: inherit; max-width: 100%; padding: .45rem; }
+  output, code { display: block; margin: 1rem 0; overflow-wrap: anywhere; }
+  output { font-weight: 600; }
+</style>
+<main>
+  <h1>Gói nghe ngoại tuyến</h1>
+  <p>Nhập tệp một lần để nhận dạng âm thanh trên máy. Gói nghe được lưu trong bộ nhớ đệm của tiện ích. Dịch câu tự do cần thêm bộ dịch Chrome hoặc M2M100.</p>
+  <label>Chọn gói <select id="model"></select></label>
+  <ol>
+    <li><a id="download" rel="noreferrer" target="_blank">Tải gói từ GitHub của k2-fsa</a> và giải nén tệp .tar.bz2.</li>
+    <li>Chọn cùng lúc các tệp bên dưới. Tiện ích kiểm tra SHA-256 trước khi lưu.
+      <code id="names"></code>
+      <input id="files" type="file" multiple accept=".onnx,.txt" aria-label="Chọn tệp mô hình">
+    </li>
+    <li>Sau khi nhập xong, mở tiện ích trên tab video và chọn đúng mô hình trong phần phụ đề. SenseVoice chỉ nghe tiếng Nhật.</li>
+  </ol>
+  <output id="status" role="status"></output>
+  <button id="remove" hidden>Xóa gói đã lưu</button>
+</main>
+<script type="module" src="models.js"></script>
+</html>

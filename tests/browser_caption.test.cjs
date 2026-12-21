@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { DEFAULT_SETTINGS } = require('../constant.js');
 
-function createEngine({ gpu = true, failAt, Translator, translationWorkers } = {}) {
+function createEngine({ gpu = true, failAt, Translator, translationWorkers, config = DEFAULT_SETTINGS } = {}) {
   const calls = [];
   class Worker {
     constructor(url) {
@@ -19,11 +19,11 @@ function createEngine({ gpu = true, failAt, Translator, translationWorkers } = {
         this.messages.push(message);
         return;
       }
-      if (message.init) this.device = message.init.devicePreference;
+      if (message.init) this.device = message.init.short ? 'short' : message.init.devicePreference;
       const step = message.init ? 'load' : 'run';
       calls.push([this.device, step]);
       if (failAt === 'pending') return;
-      const data = this.device === 'webgpu' && step === failAt
+      const data = this.device !== 'wasm' && step === failAt
         ? { error: 'GPU failure' }
         : message.init ? { ready: true } : { result: { text: message.language, pcm: message.pcm } };
       queueMicrotask(() => this.onmessage({ data }));
@@ -35,7 +35,7 @@ function createEngine({ gpu = true, failAt, Translator, translationWorkers } = {
     navigator: { gpu: gpu && { requestAdapter: async () => ({}) } }, AbortSignal, clearTimeout, setTimeout,
     DOMException, Worker, Translator
   });
-  return { engine: new Engine(DEFAULT_SETTINGS, () => {}), calls };
+  return { engine: new Engine(config, () => {}), calls };
 }
 
 test('new installations keep audio and translations on the device', () => {
@@ -78,7 +78,7 @@ test('Chrome sessions are reused without requesting language pack downloads', as
   assert.equal(await engine.translateWithChrome('Xin chào', 'vi', 'ja'), '');
   assert.equal(created, 0);
   for (let i = 0; i < 2; i++) {
-    assert.equal((await engine.translate('こんにちは', 'ja', 'vi')).translatedText, 'Xin chào');
+    assert.equal((await engine.translate('こんにちは、先生', 'ja', 'vi')).translatedText, 'Xin chào');
   }
   assert.equal(created, 1);
   engine.close();
@@ -130,7 +130,7 @@ test('a transient failure retries once on a later line without restarting captur
 test('failed local model can retry after resetting the translation mode', async () => {
   const translationWorkers = [];
   const { engine } = createEngine({ translationWorkers });
-  const line = engine.translate('おはようございます', 'ja', 'vi');
+  const line = engine.translate('おはようございます、先生', 'ja', 'vi');
   await new Promise(resolve => setImmediate(resolve));
   translationWorkers[0].onmessage({ data: { error: 'offline' } });
   assert.equal((await line).error, 'offline');
@@ -220,4 +220,111 @@ test('overlay receives the original immediately and the matching local translati
   assert.equal(output[1].session, 42);
   assert.equal(output[1].translationProvider, 'M2M100');
   assert.equal(output[1].vietnameseText, 'Ngày mai tôi sẽ đi học.');
+});
+
+for (const failAt of ['load', 'run']) {
+  test('short model failure at ' + failAt + ' falls back once to regular Tiny with the original audio', async () => {
+    const { engine, calls } = createEngine({ failAt, config: { whisperBrowserModel: 'short-tiny' } });
+    await engine.load();
+    const pcm = Float32Array.of(0.1);
+    assert.equal((await engine.transcribe(pcm, 'vi')).pcm, pcm);
+    assert.deepEqual(calls.slice(-3), [['short', 'stop'], ['wasm', 'load'], ['wasm', 'run']]);
+    assert.equal(engine.short, false);
+    engine.close();
+  });
+}
+
+test('Chrome creation overlaps listening, first phrase reuses the same promise', async () => {
+  let created = 0;
+  let release;
+  const { engine } = createEngine({ Translator: {
+    availability: async () => 'available',
+    create: () => { created++; return new Promise(resolve => { release = resolve; }); }
+  } });
+  const warmup = engine.prepareTranslation('ja-vi');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(created, 1);
+  const first = engine.translate('本を読みます', 'ja', 'vi');
+  assert.equal((await engine.translate('おはようございます。', 'ja', 'vi')).provider, 'Từ điển');
+  release({ translate: async () => 'Đọc sách.', destroy() {} });
+  await warmup;
+  assert.equal((await first).provider, 'Chrome');
+  assert.equal(created, 1);
+  engine.close();
+});
+
+test('drafts never complete a translation or reach the next queued line', async () => {
+  const translationWorkers = [], partial = [];
+  const { engine } = createEngine({ translationWorkers });
+  const first = engine.translate('一', 'ja', 'vi', text => partial.push(text));
+  await new Promise(resolve => setImmediate(resolve));
+  const second = engine.translate('二', 'ja', 'vi');
+  await new Promise(resolve => setImmediate(resolve));
+  const [worker] = translationWorkers;
+  assert.equal(worker.messages[0].stream, true);
+  worker.onmessage({ data: { partial: 'Một' } });
+  assert.deepEqual(partial, ['Một']);
+  assert.equal(worker.messages.length, 1);
+  worker.onmessage({ data: { translatedText: 'Một.' } });
+  assert.equal((await first).translatedText, 'Một.');
+  assert.equal(worker.messages[1].stream, false);
+  engine.resetTranslation();
+  worker.onmessage({ data: { partial: 'Không còn hiệu lực' } });
+  assert.equal((await second).skipped, true);
+  assert.deepEqual(partial, ['Một']);
+  engine.close();
+});
+
+test('a delayed native failure cannot replace a more recent request for M2M100', async () => {
+  let release;
+  const translationWorkers = [];
+  const { engine } = createEngine({ translationWorkers, Translator: {
+    availability: async () => 'available',
+    create: async () => ({ translate: text => text === '旧' ? new Promise(r => { release = r; }) : '', destroy() {} })
+  } });
+  const old = engine.translate('旧', 'ja', 'vi', () => {});
+  await new Promise(resolve => setImmediate(resolve));
+  const current = engine.translate('新', 'ja', 'vi', () => {});
+  release('');
+  assert.equal((await old).skipped, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(translationWorkers[0].messages[0].text, '新');
+  engine.close();
+  assert.equal((await current).skipped, true);
+});
+
+test('recognition variants of a complete response bypass translation, longer sentences still reach Chrome', async () => {
+  const calls = [];
+  const { engine } = createEngine({ Translator: {
+    availability: async () => 'available',
+    create: async () => ({ translate: async text => { calls.push(text); return 'Dịch cả câu'; }, destroy() {} })
+  } });
+  for (const phrase of ['もう一度お願いします。', 'もう1度お願いします', 'もう １ 度お願いします！']) {
+    assert.equal((await engine.translate(phrase, 'ja', 'vi')).translatedText, 'Xin nhắc lại một lần nữa.');
+  }
+  assert.equal((await engine.translate('先生、もう一度お願いします', 'ja', 'vi')).provider, 'Chrome');
+  assert.deepEqual(calls, ['先生、もう一度お願いします']);
+  engine.close();
+});
+
+test('phrase-only mode cannot start Chrome Translator or a translation worker on a miss', async () => {
+  const translationWorkers = [];
+  let native = 0;
+  const { engine } = createEngine({
+    Translator: { availability: () => { native++; return 'available'; } }, translationWorkers
+  });
+  assert.equal((await engine.translate('ありがとう。', 'ja', 'vi', null, true)).translatedText, 'Cảm ơn.');
+  assert.equal((await engine.translate('最新の情報です', 'ja', 'vi', null, true)).empty, true);
+  assert.equal(native, 0);
+  assert.equal(translationWorkers.length, 0);
+  engine.close();
+});
+
+test('SenseVoice uses a CPU worker even on a machine offering a GPU', async () => {
+  const { engine, calls } = createEngine({ config: { whisperBrowserModel: 'sense-ja' } });
+  await engine.load();
+  assert.equal(engine.sense, true);
+  assert.equal(engine.short, false);
+  assert.deepEqual(calls, [['wasm', 'load']]);
+  engine.close();
 });

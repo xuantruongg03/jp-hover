@@ -39,8 +39,10 @@ Khác biệt hoàn toàn với các phần mềm thương mại đắt đỏ (nh
 
 ### Phụ đề âm thanh Nhật ⇄ Việt
 
+**Nghe tiếng Nhật trên CPU khi không truy cập được Hugging Face** — Dừng phụ đề rồi mở **Trong trình duyệt → Nhập hoặc xóa gói nghe ngoại tuyến**. Chọn SenseVoice, tải gói từ liên kết trong trang, giải nén rồi nhập cùng lúc `model.int8.onnx` và `tokens.txt`. Chọn **SenseVoice · Chỉ tiếng Nhật · CPU** và **Mẫu câu Nhật → Việt** để luyện câu cơ bản. Chế độ này không tải bộ dịch. Với hội thoại tự do, chọn dịch tự động và chuẩn bị thêm gói Chrome hoặc M2M100. [Kết quả thử trên Chrome](docs/live-audio.md) cho thấy 27/27 câu bài tập dưới một giây, còn hội thoại tự do vẫn thiếu nhiều bản dịch khi chưa có bộ dịch máy.
+
 1. Trong popup, mở **Phụ đề âm thanh** và chọn **Trong trình duyệt**. Cài đặt mới dùng chế độ này. Nếu đã lưu cấu hình máy chủ, bạn có thể chuyển qua lại khi đã dừng thu âm.
-2. Chọn chiều dịch và **Trên máy · Tự động**. Nếu thấy nút **Tải gói dịch Chrome**, bấm và giữ popup mở đến khi tải xong. Nếu Chrome Translator chưa sẵn sàng, tiện ích tự tải M2M100 từ Hugging Face khi phát hiện âm thanh hoặc cần dịch phụ đề (khoảng 640 MB dùng chung cho cả hai chiều). Bạn có thể đóng popup trong lúc tải M2M100. Mô hình được lưu vào bộ nhớ đệm để dùng lại khi không có mạng.
+2. Chọn chiều dịch và **Trên máy · Tự động**. Nếu thấy nút **Tải gói dịch Chrome**, bấm và giữ popup mở đến khi tải xong. Nếu Chrome Translator chưa sẵn sàng, tiện ích tự tải M2M100 từ Hugging Face khi phát hiện âm thanh hoặc cần dịch phụ đề (khoảng 640 MB dùng chung cho cả hai chiều). Nếu muốn chuẩn bị khi video còn tạm dừng, chọn **Nạp bộ dịch ngay khi bật nghe trực tiếp** trước khi bật phụ đề. Tùy chọn này mặc định tắt. Bạn có thể đóng popup trong lúc tải M2M100. Mô hình được lưu vào bộ nhớ đệm để dùng lại khi không có mạng.
 3. Mở tab có video, nhấn **Alt+L** để bật hoặc tắt. Bạn có thể tiếp tục xem bình thường. Nếu cần nhận diện trực tiếp, lời thoại trong lúc tải Whisper có thể bị bỏ qua.
 4. Muốn chuyển phụ đề sang video ở tab khác, nhấn **Alt+L** trên tab đó hoặc chọn **Chuyển phụ đề sang tab này** trong popup. Tiện ích chỉ thu âm một tab mỗi lần.
 
@@ -55,15 +57,19 @@ Khác biệt hoàn toàn với các phần mềm thương mại đắt đỏ (nh
 
 **Học theo câu** — Rê chuột lên từ để xem cách đọc và nghĩa theo ngữ cảnh. Với câu có mốc thời gian, bấm **↺ Nghe lại** trong khung hoặc lịch sử để phát từ đầu câu bằng giọng gốc. Bản dịch về muộn được cập nhật trong lịch sử mà không thay thế câu đang phát.
 
-**Livestream và video không đọc trước được** — Whisper chỉ nhận âm thanh đang phát. Tiện ích chờ tối đa khoảng 300 ms khi ngắt câu. Khi nói liên tục, tiện ích bắt đầu với đoạn khoảng 2,6 giây, giảm xuống 2 giây sau hai lượt nhận diện nhanh hoặc tăng độ dài nếu máy chậm. Việc nhận diện và dịch vẫn cần thêm thời gian. Bản gốc hiện trước. Tắt **Tự chọn phụ đề và quét nền trên YouTube** nếu bạn muốn nghe trực tiếp.
+**Livestream và video không đọc trước được** — Tắt **Tự chọn phụ đề và quét nền trên YouTube** để nghe trực tiếp. SenseVoice thường chờ 220–540 ms im lặng tùy độ dài lời nói. Whisper trong trình duyệt thường chốt câu sau khoảng 180 ms im lặng khi đã nghe đủ 450 ms và hàng chờ trống. Đoạn ngắn có thể cần 300 ms. Khi nói liên tục, tiện ích bắt đầu với đoạn 2,4 giây, giảm xuống 1,8 giây sau hai lượt nhận diện nhanh hoặc tăng nếu máy chậm. Đây là thời gian gom âm thanh, chưa gồm nhận diện và dịch.
+
+Bản gốc hiện trước. Khi M2M100 đang dịch, dấu **…** đánh dấu phần dịch tạm. Lịch sử chỉ lưu câu gốc và bản dịch cuối. Nếu máy xử lý chậm, một số câu có thể chỉ có bản gốc. **Trễ từ cuối đoạn** tính từ khung âm thanh có tiếng cuối cùng đến lúc cập nhật phụ đề. Rê chuột vào dòng thông số để xem thời gian chờ và dịch.
 
 Khung phụ đề mặc định nằm giữa phần dưới của video. Kéo thanh trên để đổi vị trí riêng cho từng trình phát trong trang hiện tại. Nhấp đúp vào khoảng trống trên thanh để đặt lại vị trí. Nếu tải gói dịch bị gián đoạn do mạng, tiện ích sẽ thử lại một lần khi có lời thoại sau 15 giây và mạng đã kết nối.
 
-Tiny phù hợp khi cần giảm độ trễ. Base tốn thêm bộ nhớ và thời gian xử lý. Chế độ tự động ưu tiên WebGPU và thử lại bằng CPU nếu GPU lỗi. Khi máy xử lý chậm, các đoạn cũ trong hàng chờ có thể bị bỏ qua để theo kịp video.
+**Chọn mô hình khi đã dừng phụ đề** — Tiny chuẩn và Base chuẩn giữ chế độ tự động ưu tiên WebGPU, thử lại bằng CPU nếu GPU lỗi. Trên CPU, có thể thử **Base nhanh** để cân bằng tốc độ và chất lượng hoặc **Tiny nhanh** nếu máy yếu. Hai chế độ thử nghiệm này dùng Whisper INT8 với cửa sổ theo độ dài câu, tải riêng khoảng 162 MB và 104 MB tương ứng. Nếu nạp hoặc chạy không thành công, tiện ích thử mô hình chuẩn cùng kích thước trên CPU. Chọn chiều dịch cố định khi biết ngôn ngữ. Khi máy xử lý chậm, các đoạn cũ trong hàng chờ có thể bị bỏ qua để theo kịp video.
 
 Whisper tải dữ liệu mô hình từ Hugging Face lần đầu theo từng mô hình và thiết bị xử lý. Sau đó tiện ích dùng bộ nhớ đệm của Chrome. Việc xóa bộ nhớ đệm hoặc chuyển giữa GPU và CPU có thể cần tải lại. Ở chế độ trình duyệt, âm thanh chỉ được xử lý trên máy. Dịch trực tuyến gửi văn bản cho Google hoặc nhà cung cấp AI đã chọn. Chế độ máy chủ gửi âm thanh cho endpoint do bạn cấu hình.
 
 Thư viện trong `offscreen/vendor` gồm Transformers.js 4.3.2 và ONNX Runtime Web 1.31.0-dev.20260914-8d85527a0. Hai import `onnxruntime-web/webgpu` và `onnxruntime-common` trong bản web của Transformers.js cùng trỏ tới `./ort.webgpu.min.mjs`. Giữ các tệp JS, MJS, WASM và giấy phép cùng nhau khi đóng gói tiện ích.
+
+Xem [báo cáo độ trễ và kịch bản kiểm thử](docs/live-audio.md) để biết phạm vi đã đo và các giới hạn.
 
 ### Bảng tính năng
 

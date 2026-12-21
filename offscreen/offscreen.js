@@ -42,6 +42,8 @@
   let silenceSamples = 0;
   let isSpeaking = false;
   let maxSpeechRms = 0;
+  let speechOnset = 0;
+  let lastVoiceAt = 0;
   let lastLevelEmitAt = 0;
   let heartbeat = null;
 
@@ -53,7 +55,7 @@
 
   function warmLocalTranslator() {
     if (!browserCaption || warmTranslation || activeConfig.whisperShowTranslation === false ||
-        activeConfig.whisperBrowserTranslation === 'online') return;
+        ['online', 'phrases'].includes(activeConfig.whisperBrowserTranslation)) return;
     warmTranslation = true;
     browserCaption.prepareTranslation(activeConfig.whisperDirection);
   }
@@ -66,6 +68,7 @@
     silenceSamples = 0;
     isSpeaking = false;
     maxSpeechRms = 0;
+    speechOnset = lastVoiceAt = 0;
   }
 
   function pushPreRoll(frame) {
@@ -91,9 +94,11 @@
 
     const pcm = Utils.concatFloat32Arrays(speechChunks);
     const durationMs = Math.round((pcm.length / TARGET_RATE) * 1000);
+    const speechEndedAt = lastVoiceAt;
     resetVadState();
 
     enqueueTranscription({
+      speechEndedAt,
       pcm,
       durationMs,
       capturedAt: Date.now(),
@@ -119,15 +124,21 @@
       }).catch(() => {});
     }
 
-    if (timelineActive || (modelStartTimer !== null && !modelStarted)) return;
+    if (timelineActive) return;
     const silenceThreshold = Math.max(0.003, Math.min(0.1, Number(activeConfig.whisperSilenceThreshold) || 0.012));
-    if (rms >= silenceThreshold) warmLocalTranslator();
-    if (browserCaption && !browserReady) return;
+    // Japanese endings and short particles can fall well below the onset
+    // threshold. Keep following quiet syllables once the speaker starts.
+    const sense = browserCaption && activeConfig.whisperBrowserModel === 'sense-ja';
+    const release = sense && isSpeaking ? silenceThreshold * 0.23 : silenceThreshold;
+    if (rms >= release) {
+      lastVoiceAt = now;
+      if (modelStarted) warmLocalTranslator();
+    }
     // Allow a little headroom on slower CPUs so smaller chunks do not build a backlog.
     const ceiling = Math.max(2.5, Math.min(10, Number(activeConfig.whisperMaxChunkSec) || 5));
     // Shorten continuous speech only after two fast passes. On a slow CPU
     // another Whisper invocation can cost more than the saved audio time.
-    const minChunkSec = fastInferences >= 2 ? 2 : 2.6;
+    const minChunkSec = sense ? 3.8 : !browserCaption ? 2.6 : fastInferences >= 2 ? 1.8 : 2.4;
     const maxChunkSec = Math.min(ceiling, Math.max(minChunkSec, inferenceMs / 850));
     const maxChunkSamples = Math.floor(TARGET_RATE * maxChunkSec);
 
@@ -135,6 +146,7 @@
       if (rms >= silenceThreshold) {
         isSpeaking = true;
         speechChunks = [...preRollChunks, pcm16k];
+        speechOnset = preRollSamples;
         speechSamples = preRollSamples + pcm16k.length;
         preRollChunks = [];
         preRollSamples = 0;
@@ -150,25 +162,34 @@
     speechSamples += pcm16k.length;
     if (rms > maxSpeechRms) maxSpeechRms = rms;
 
-    if (rms < silenceThreshold) {
+    if (rms < release) {
       silenceSamples += pcm16k.length;
-    } else if (speechSamples >= SOFT_SPLIT_MIN_SAMPLES && rms < silenceThreshold * 1.6) {
+    } else if (speechSamples >= SOFT_SPLIT_MIN_SAMPLES && rms < release * 1.6) {
       silenceSamples += pcm16k.length;
     } else {
       silenceSamples = 0;
     }
 
-    if (silenceSamples >= SILENCE_CUT_SAMPLES) {
+    // Real pauses can be cut earlier than soft ones. Do not count the
+    // pre-roll toward the minimum utterance length or split on every plosive.
+    const voicedSpan = speechSamples - speechOnset - silenceSamples;
+    const silenceCut = sense
+      ? TARGET_RATE * (voicedSpan < TARGET_RATE * 0.6 ? 0.54 : voicedSpan < TARGET_RATE * 0.9 ? 0.36 : 0.22)
+      : browserCaption && voicedSpan >= TARGET_RATE * 0.45 && !pendingQueue.length
+        ? TARGET_RATE * 0.18 : SILENCE_CUT_SAMPLES;
+    if (silenceSamples >= silenceCut) {
       flushSpeechBuffer();
       return;
     }
 
-    if (speechSamples >= SOFT_SPLIT_MIN_SAMPLES && silenceSamples >= SOFT_PAUSE_SAMPLES) {
+    // A short valley near the hard limit is preferable to a cut in a word.
+    const softPause = sense && voicedSpan >= TARGET_RATE * 2.5 ? TARGET_RATE * 0.10 : SOFT_PAUSE_SAMPLES;
+    if (speechSamples >= SOFT_SPLIT_MIN_SAMPLES && silenceSamples >= softPause) {
       flushSpeechBuffer();
       return;
     }
 
-    if (speechSamples >= maxChunkSamples) {
+    if (speechSamples - (browserCaption ? speechOnset : 0) >= maxChunkSamples) {
       flushSpeechBuffer();
     }
   }
@@ -178,7 +199,9 @@
     // dropping stale audio if recognition can't keep up with playback.
     const previous = pendingQueue.pop();
     if (previous && previous.generation === job.generation &&
-        job.capturedAt - previous.capturedAt < 3500 && previous.durationMs + job.durationMs <= 5000) {
+        job.capturedAt - previous.capturedAt < 3500 &&
+        previous.durationMs + job.durationMs <= (browserCaption ? 3400 : 5000) &&
+        (!browserCaption || job.capturedAt - previous.capturedAt <= job.durationMs + 350)) {
       job.pcm = Utils.concatFloat32Arrays([previous.pcm, job.pcm]);
       job.durationMs += previous.durationMs;
     }
@@ -256,7 +279,7 @@
   }
 
   async function drainQueue() {
-    if (isProcessingQueue) return;
+    if (isProcessingQueue || (browserCaption && !browserReady)) return;
     isProcessingQueue = true;
 
     while (pendingQueue.length > 0 && isCapturing) {
@@ -264,6 +287,8 @@
       if (!job || job.generation !== captureGeneration) continue;
 
       const startedAt = Date.now();
+      // A download can take minutes. Never replay an old sentence as live.
+      if (browserCaption && !job.respond && startedAt - job.capturedAt > 2500) continue;
       try {
         const parsed = browserCaption
           ? await browserCaption.transcribe(job.pcm, getWhisperLanguageCode(activeConfig.whisperDirection))
@@ -289,6 +314,8 @@
             detectedLanguage: parsed.language,
             durationMs: job.durationMs,
             latencyMs,
+            speechEndedAt: job.speechEndedAt,
+            queueMs: startedAt - job.capturedAt,
             capturedAt: job.capturedAt
           }).catch(() => {});
         }
@@ -318,13 +345,20 @@
     if (!browserCaption || modelStarted) return;
     const instance = browserCaption;
     modelStarted = true;
+    if (isSpeaking || pendingQueue.length || activeConfig.whisperPreloadTranslation) warmLocalTranslator();
+    else if (activeConfig.whisperShowTranslation !== false && !['online', 'phrases'].includes(activeConfig.whisperBrowserTranslation)) {
+      // Only initialize already-installed language packs before the first sound.
+      instance.warmChrome(activeConfig.whisperDirection);
+    }
     instance.load().then(() => {
-      if (browserCaption === instance) browserReady = true;
+      if (browserCaption !== instance) return;
+      browserReady = true;
+      drainQueue();
     }).catch(error => {
       if (browserCaption !== instance) return;
       chrome.runtime.sendMessage({
         action: 'OFFSCREEN_CAPTURE_ERROR',
-        error: 'Không nạp được Whisper. Kiểm tra mạng và dung lượng, rồi bật lại. ' + error.message,
+        error: 'Không nạp được mô hình nghe. ' + error.message,
         fatal: true
       }).catch(() => {});
     });
@@ -539,7 +573,14 @@
     }
 
     if (msg.action === 'OFFSCREEN_TRANSLATE' && browserCaption) {
-      browserCaption.translate(msg.text, msg.sourceLang, msg.targetLang)
+      const generation = captureGeneration;
+      const onPartial = msg.live ? text => {
+        if (generation !== captureGeneration || !isCapturing || isPaused || timelineActive) return;
+        chrome.runtime.sendMessage({
+          action: 'OFFSCREEN_TRANSLATION_PARTIAL', id: msg.live.id, session: msg.live.session, text
+        }).catch(() => {});
+      } : undefined;
+      browserCaption.translate(msg.text, msg.sourceLang, msg.targetLang, onPartial, msg.phrasesOnly)
         .then(sendResponse, error => sendResponse({ error: error.message }));
       return true;
     }
@@ -569,11 +610,11 @@
 
     if (msg.action === 'OFFSCREEN_TIMELINE') {
       timelineActive = Boolean(msg.active);
-      if (!timelineActive || msg.scanning) startWhisper();
-      if (timelineActive && msg.scanning) warmLocalTranslator();
       captureGeneration++;
       resetVadState();
       pendingQueue = [];
+      if (!timelineActive || msg.scanning) startWhisper();
+      if (timelineActive && msg.scanning) warmLocalTranslator();
       sendResponse({ success: true });
       return false;
     }
@@ -590,17 +631,19 @@
     }
 
     if (msg.action === 'OFFSCREEN_UPDATE_CONFIG') {
-      if (msg.config?.whisperShowTranslation === false || msg.config?.whisperBrowserTranslation === 'online' ||
+      if (msg.config?.whisperShowTranslation === false || ['online', 'phrases'].includes(msg.config?.whisperBrowserTranslation) ||
           (browserCaption?.translationFailed && msg.config?.whisperDirection !== activeConfig.whisperDirection)) {
         browserCaption?.resetTranslation();
         warmTranslation = false;
       }
       if (msg.config?.whisperDirection && msg.config.whisperDirection !== activeConfig.whisperDirection) {
+        warmTranslation = false;
         captureGeneration++;
         pendingQueue = [];
         resetVadState();
       }
       activeConfig = { ...activeConfig, ...(msg.config || {}) };
+      if (modelStarted && !timelineActive && activeConfig.whisperPreloadTranslation) warmLocalTranslator();
       sendResponse({ success: true });
       return false;
     }

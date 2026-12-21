@@ -225,7 +225,10 @@
               <div class="anki-field">
                 <label class="anki-label" for="whisper-browser-model">Mô hình</label>
                 <select id="whisper-browser-model" class="custom-select">
-                  <option value="tiny">Tiny · Nhanh</option>
+                  <option value="sense-ja">SenseVoice · Chỉ tiếng Nhật · CPU</option>
+                  <option value="tiny" selected>Tiny · Chuẩn</option>
+                  <option value="short-tiny">Tiny nhanh · CPU</option>
+                  <option value="short-base">Base nhanh · CPU</option>
                   <option value="base">Base · Chi tiết</option>
                 </select>
               </div>
@@ -237,22 +240,29 @@
                 </select>
               </div>
             </div>
-            <p class="whisper-note">Lần đầu bật, Chrome tải mô hình từ Hugging Face và lưu vào bộ nhớ đệm. Âm thanh được xử lý trên máy.</p>
+            <p class="whisper-note">SenseVoice xử lý hội thoại Nhật trên CPU, cần nhập gói trước khi bật. Whisper tải từ Hugging Face vào bộ nhớ đệm. Có thể nhập thủ công Tiny nhanh (104 MB) hoặc Base nhanh (162 MB). Âm thanh ở trên máy.</p>
+            <p class="whisper-note"><a id="local-models" href="models.html" target="_blank">Nhập hoặc xóa gói nghe ngoại tuyến</a></p>
             <label class="option-item">
               <span class="option-label">Tự chọn phụ đề và quét nền trên YouTube</span>
               <input type="checkbox" id="opt-whisper-timeline" checked>
             </label>
-            <p class="whisper-note">Ưu tiên phụ đề có sẵn và dịch trước tối đa 15 giây. Trên YouTube, mở “Hiện bản chép lời” để dùng lời thoại gốc. Nếu thiếu phụ đề, tiện ích tự đọc âm thanh đã nạp sẵn khi có thể. Livestream dùng Whisper trực tiếp.</p>
+            <p class="whisper-note">Ưu tiên phụ đề có sẵn và dịch trước tối đa 15 giây. Trên YouTube, mở “Hiện bản chép lời” để dùng lời thoại gốc. Nếu thiếu phụ đề, tiện ích tự đọc âm thanh đã nạp sẵn khi có thể. Livestream dùng mô hình nghe đã chọn.</p>
             <div id="whisper-translation-options">
               <label class="anki-label" for="whisper-browser-translation">Dịch phụ đề</label>
               <select id="whisper-browser-translation" class="custom-select">
                 <option value="local">Trên máy · Tự động (Chrome hoặc M2M100)</option>
+                <option value="phrases">Mẫu câu Nhật → Việt · Không tải bộ dịch</option>
                 <option value="online">Trực tuyến · Gửi văn bản tới Google hoặc AI</option>
               </select>
+              <p id="phrases-note" class="whisper-note" hidden>Chỉ hỗ trợ lời chào, một số mẫu câu sinh hoạt và từ đơn. Nếu chưa có mẫu phù hợp, khung chỉ hiện lời gốc.</p>
               <div id="whisper-language-pack">
                 <button type="button" id="btn-whisper-pack" class="preview-voice-btn">Tải gói dịch Chrome</button>
                 <span class="whisper-note" id="whisper-pack-status" role="status"></span>
-                <p class="whisper-note">Nên tải gói Chrome trước khi xem để giảm độ trễ. Nếu chưa có gói, tiện ích tự tải M2M100 (~640 MB). Máy ít RAM có thể mất hàng chục giây để khởi động bộ dịch.</p>
+                <label class="option-item">
+                  <span class="option-label">Nạp bộ dịch ngay khi bật nghe trực tiếp</span>
+                  <input type="checkbox" id="opt-whisper-preload">
+                </label>
+                <p class="whisper-note">Nên tải gói Chrome trước khi xem để giảm độ trễ. Nếu chưa có gói, tiện ích tải M2M100 (~640 MB) khi nghe thấy tiếng hoặc ngay khi bật nghe nếu chọn nạp trước. Máy ít RAM có thể mất hàng chục giây để khởi động bộ dịch.</p>
               </div>
             </div>
           </div>

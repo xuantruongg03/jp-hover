@@ -1,11 +1,14 @@
 // Each capture owns its worker and translator sessions.
 class BrowserCaption {
   constructor(config, onStatus, onTranslationStatus = () => {}) {
-    this.modelId = 'onnx-community/whisper-' + (config.whisperBrowserModel === 'base' ? 'base' : 'tiny');
-    this.useGpu = config.whisperBrowserDevice !== 'wasm';
+    this.modelId = 'onnx-community/whisper-' + (['base', 'short-base'].includes(config.whisperBrowserModel) ? 'base' : 'tiny');
+    this.short = ['short-tiny', 'short-base'].includes(config.whisperBrowserModel);
+    this.sense = config.whisperBrowserModel === 'sense-ja';
+    this.useGpu = !this.sense && !this.short && config.whisperBrowserDevice !== 'wasm';
     this.onStatus = onStatus;
     this.onTranslationStatus = onTranslationStatus;
     this.translationVersion = 0;
+    this.requestNumber = 0;
     this.retryAt = 0;
     this.retried = false;
     this.translators = new Map();
@@ -36,24 +39,26 @@ class BrowserCaption {
       else this.resolve(data.result || data.ready);
     };
     this.worker.onerror = event => this.reject(new Error(event.message || 'Không thể nạp thư viện Whisper.'));
-    return this.request({ init: { modelId: this.modelId, devicePreference: this.useGpu ? 'webgpu' : 'wasm' } });
+    return this.request({ init: { sense: this.sense, short: this.short, modelId: this.modelId, devicePreference: this.useGpu ? 'webgpu' : 'wasm' } });
   }
 
   request(message) {
     return new Promise((resolve, reject) => {
       this.resolve = resolve;
       this.reject = reject;
-      // Keep a copy for retry only when WebGPU is in use.
-      this.worker.postMessage(message, message.pcm && !this.useGpu ? [message.pcm.buffer] : []);
+      // Keep a copy for retry only for engines that can fall back to standard Tiny/Base on CPU.
+      this.worker.postMessage(message, message.pcm && !this.useGpu && !this.short ? [message.pcm.buffer] : []);
     });
   }
 
   async switchToCpu(error) {
-    if (!this.useGpu || this.closed) throw error;
+    if (this.closed || (!this.useGpu && !this.short)) throw error;
+    const fallback = this.short ? 'Đang nạp mô hình chuẩn · CPU…' : 'Đang chuyển sang CPU…';
+    this.short = false;
     // ORT chains session creation and inference. A failed chain needs a fresh worker.
     this.worker?.terminate();
     this.useGpu = false;
-    this.onStatus('Đang chuyển sang CPU…');
+    this.onStatus(fallback);
     await this.startWorker();
   }
 
@@ -67,49 +72,75 @@ class BrowserCaption {
     }
   }
 
-  async translateWithChrome(text, sourceLanguage, targetLanguage) {
-    if (!globalThis.Translator || this.closed) return '';
+  async chromeSession(sourceLanguage, targetLanguage) {
+    if (!globalThis.Translator || this.closed) return null;
     const key = sourceLanguage + '-' + targetLanguage;
-    try {
-      if (!this.translators.has(key)) {
+    let session = this.translators.get(key);
+    if (!session) {
+      // Share creation (including availability) between warm-up and speech.
+      // A download requires a user gesture in the popup.
+      session = (async () => {
         const options = { sourceLanguage, targetLanguage };
-        // A download requires a user gesture in the popup.
-        if (await Translator.availability(options) !== 'available' || this.closed) return '';
-        this.translators.set(key, Translator.create(options));
-      }
-      const translator = await this.translators.get(key);
+        if (await Translator.availability(options) !== 'available' || this.closed) return null;
+        return Translator.create(options);
+      })().catch(() => null);
+      this.translators.set(key, session);
+    }
+    const translator = await session;
+    if (!translator && this.translators.get(key) === session) this.translators.delete(key);
+    return this.closed ? null : translator;
+  }
+
+  async translateWithChrome(text, sourceLanguage, targetLanguage) {
+    const translator = await this.chromeSession(sourceLanguage, targetLanguage);
+    if (!translator) return '';
+    try {
       return await translator.translate(text, { signal: AbortSignal.timeout(5000) });
     } catch (_) {
-      this.translators.delete(key);
+      const key = sourceLanguage + '-' + targetLanguage;
+      if (await this.translators.get(key) === translator) {
+        this.translators.delete(key);
+        translator.destroy?.();
+      }
       return '';
     }
   }
 
-  // Start the download while Whisper is still listening to the first phrase.
+  async warmChrome(direction) {
+    if (direction === 'auto') {
+      await Promise.all([this.chromeSession('ja', 'vi'), this.chromeSession('vi', 'ja')]);
+    } else {
+      await this.chromeSession(...(direction === 'vi-ja' ? ['vi', 'ja'] : ['ja', 'vi']));
+    }
+  }
+
   async prepareTranslation(direction) {
-    const [sourceLanguage, targetLanguage] = direction === 'vi-ja' ? ['vi', 'ja'] : ['ja', 'vi'];
+    const [source, target] = direction === 'vi-ja' ? ['vi', 'ja'] : ['ja', 'vi'];
     const version = this.translationVersion;
-    try {
-      if (globalThis.Translator && await Translator.availability({ sourceLanguage, targetLanguage }) === 'available') return;
-    } catch (_) {}
-    if (this.closed || version !== this.translationVersion || this.translationWorker || this.translationFailed) return;
+    if (await this.chromeSession(source, target)) return;
+    if (this.closed || version !== this.translationVersion || this.translationWorker ||
+        this.translationFailed || this.waitingLine) return;
     this.waitingLine = { text: '', direction, resolve() {} };
     this.processTranslation();
   }
 
-  async translate(text, sourceLanguage, targetLanguage) {
+  async translate(text, sourceLanguage, targetLanguage, onPartial, phrasesOnly = false) {
     const direction = sourceLanguage + '-' + targetLanguage;
     if (!['ja-vi', 'vi-ja'].includes(direction) || this.closed) return {};
     const version = this.translationVersion;
-    const native = await this.translateWithChrome(text, sourceLanguage, targetLanguage);
-    if (this.closed || version !== this.translationVersion) return { skipped: true };
-    if (native) return { translatedText: native, provider: 'Chrome' };
-    // Standalone responses are often dropped or repeated by M2M100.
+    const request = ++this.requestNumber;
+    // Exact standalone responses are available even during a model download.
     if (direction === 'ja-vi') {
-      const phrase = text.replace(/\s+/gu, '').replace(/[。！？!?、]+$/u, '');
+      const phrase = text.normalize('NFKC').replace(/\s+/gu, '').replace(/[。！？!?、]+$/u, '');
       const meaning = BrowserCaption.responses.get(phrase);
       if (meaning) return { translatedText: meaning, provider: 'Từ điển' };
     }
+    if (phrasesOnly) return { empty: true };
+    const native = await this.translateWithChrome(text, sourceLanguage, targetLanguage);
+    if (this.closed || version !== this.translationVersion) return { skipped: true };
+    if (native) return { translatedText: native, provider: 'Chrome' };
+    // A slow Chrome failure must not displace a newer local request.
+    if (onPartial && request !== this.requestNumber) return { skipped: true };
     if (this.translationFailed) {
       if (!this.retryAt || Date.now() < this.retryAt || navigator.onLine === false) {
         return { error: this.translationFailed, retryPending: Boolean(this.retryAt) };
@@ -122,7 +153,7 @@ class BrowserCaption {
     // Keep the newest waiting line while the model is loading or the CPU is busy.
     return new Promise(resolve => {
       this.waitingLine?.resolve({ skipped: true });
-      this.waitingLine = { text, direction, resolve };
+      this.waitingLine = { text, direction, resolve, onPartial };
       this.processTranslation();
     });
   }
@@ -131,7 +162,19 @@ class BrowserCaption {
     ['でしょ', 'Đúng không?'], ['でしょう', 'Đúng không?'], ['そうでしょ', 'Đúng vậy chứ?'],
     ['そうですね', 'Đúng vậy.'], ['そうです', 'Đúng vậy.'], ['はい', 'Vâng.'], ['いいえ', 'Không.'],
     ['うん', 'Ừ.'], ['こんにちは', 'Xin chào.'], ['ありがとう', 'Cảm ơn.'],
-    ['ありがとうございます', 'Cảm ơn bạn.'], ['すみません', 'Xin lỗi.']
+    ['ありがとうございます', 'Cảm ơn bạn.'], ['すみません', 'Xin lỗi.'],
+    ['ありがとうございました', 'Xin cảm ơn.'], ['どういたしまして', 'Không có gì.'],
+    ['こんばんは', 'Chào buổi tối.'], ['おはよう', 'Chào buổi sáng.'],
+    ['おはようございます', 'Chào buổi sáng.'], ['さようなら', 'Tạm biệt.'],
+    ['またね', 'Hẹn gặp lại.'], ['じゃあね', 'Hẹn gặp lại.'],
+    ['お疲れ様です', 'Bạn đã vất vả rồi.'], ['お疲れ様でした', 'Bạn đã vất vả rồi.'],
+    ['よろしくお願いします', 'Mong bạn giúp đỡ.'], ['もう一度お願いします', 'Xin nhắc lại một lần nữa.'],
+    ['もう1度お願いします', 'Xin nhắc lại một lần nữa.'],
+    ['大丈夫ですか', 'Bạn ổn chứ?'], ['分かりました', 'Tôi hiểu rồi.'],
+    ['わかりました', 'Tôi hiểu rồi.'], ['わかりません', 'Tôi không hiểu.'],
+    ['分かりません', 'Tôi không hiểu.'], ['ごめんなさい', 'Tôi xin lỗi.'],
+    ['ちょっと待ってください', 'Vui lòng chờ chút.'], ['いただきます', 'Mời mọi người ăn cơm.'],
+    ['おいしいです', 'Ngon quá.'], ['美味しいです', 'Ngon quá.']
   ]);
 
   processTranslation() {
@@ -145,6 +188,10 @@ class BrowserCaption {
         this.onTranslationStatus('Đang nạp gói dịch…');
         worker.onmessage = ({ data }) => {
           if (worker !== this.translationWorker) return;
+          if (data.partial) {
+            this.currentLine?.onPartial?.(data.partial);
+            return;
+          }
           if (data.status) {
             this.refreshTranslationTimeout();
             this.onTranslationStatus(data.status);
@@ -164,7 +211,7 @@ class BrowserCaption {
       }
       const { direction, text } = this.currentLine;
       this.refreshTranslationTimeout();
-      this.translationWorker.postMessage({ direction, text });
+      this.translationWorker.postMessage({ direction, text, stream: Boolean(this.currentLine.onPartial) });
     } catch (error) {
       this.resetTranslation(error.message);
     }
@@ -199,7 +246,7 @@ class BrowserCaption {
     this.worker?.terminate();
     this.reject?.(new DOMException('Đã dừng', 'AbortError'));
     for (const session of this.translators.values()) {
-      session.then(translator => translator.destroy()).catch(() => {});
+      session.then(translator => translator?.destroy()).catch(() => {});
     }
     this.translators.clear();
   }

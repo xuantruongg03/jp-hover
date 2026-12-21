@@ -4,7 +4,8 @@ const { chromium } = require('playwright-core');
 
 async function benchmark(run) {
   const ctx = await chromium.launchPersistentContext(process.env.ZYNO_BENCH_PROFILE || '', {
-    channel: 'chrome', headless: true, ignoreDefaultArgs: ['--disable-extensions'],
+    ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: 'chrome' }),
+    headless: true, ignoreDefaultArgs: ['--disable-extensions'],
     args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-extension-debugging']
   });
   try {

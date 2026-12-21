@@ -1,11 +1,13 @@
 /**
- * AudioWorkletProcessor that collects mono PCM blocks (~2048 samples)
+ * AudioWorkletProcessor that collects mono PCM blocks (20 ms)
  * and forwards them to the offscreen VAD & WAV encoder thread.
  */
 class ZynoVadProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this._bufferSize = 2048;
+    // 882 samples at 44.1 kHz or 960 at 48 kHz map to exactly
+    // 320 samples at 16 kHz, avoiding per-block rounding drift.
+    this._bufferSize = Math.round(sampleRate / 50);
     this._buffer = new Float32Array(this._bufferSize);
     this._offset = 0;
   }

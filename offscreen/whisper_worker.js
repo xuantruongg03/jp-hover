@@ -1,5 +1,8 @@
+import { loadSenseVoice } from './sense_voice.js';
 import whisper from './browser_whisper.js';
+import { loadShortWhisper } from './short_whisper.js';
 
+let cpuTranscribe;
 let options;
 let lastStatus = '';
 function onProgress({ stage, device, progress, file }) {
@@ -19,10 +22,17 @@ self.onmessage = async ({ data }) => {
   try {
     if (data.init) {
       options = { ...data.init, onProgress };
-      await whisper.ensureLoaded(options);
+      if (options.sense) {
+        cpuTranscribe = await loadSenseVoice(status => self.postMessage({ status }));
+      } else if (options.short) {
+        cpuTranscribe = await loadShortWhisper(options.modelId, status => self.postMessage({ status }));
+      } else {
+        await whisper.ensureLoaded(options);
+      }
       self.postMessage({ ready: true });
     } else {
-      const result = await whisper.transcribe(data.pcm, { ...options, language: data.language });
+      const result = cpuTranscribe ? await cpuTranscribe(data.pcm, data.language)
+        : await whisper.transcribe(data.pcm, { ...options, language: data.language });
       self.postMessage({ result });
     }
   } catch (error) {

@@ -70,7 +70,6 @@ class AudioTranscriptScan {
 
   async readBuffered() {
     let previousStart;
-    let waitingSince = Date.now();
     while (!this.done && this.cursor < this.end - 0.05) {
       if (!this.video.isConnected || this.video.currentSrc !== this.source || !AudioTranscriptScan.eligible(this.video)) {
         return this.cancel();
@@ -81,10 +80,13 @@ class AudioTranscriptScan {
       const at = Math.max(this.cursor, now);
       const packet = this.packet(at);
       if (!packet || packet.start === previousStart || packet.start > at + 1) {
-        if (previousStart === undefined || (Date.now() - waitingSince > 8000 && now >= this.cursor - 0.25)) {
-          return this.unavailable();
-        }
-        await this.wait(400);
+        if (previousStart === undefined) return this.unavailable();
+        // Do not hold the last words indefinitely at a packet boundary.
+        // Use media time so pausing or buffering never times out a scan.
+        if (this.samples && now >= this.cursor - 0.5) await this.flush();
+        if (this.done) return;
+        if (now >= this.cursor + 0.5) return this.unavailable();
+        await this.wait(now >= this.cursor - 1 ? 100 : 400);
         continue;
       }
       const data = await new Blob([packet.header, packet.bytes]).arrayBuffer();
@@ -97,7 +99,6 @@ class AudioTranscriptScan {
       }
       await this.consume(audio, packet.start);
       previousStart = packet.start;
-      waitingSince = Date.now();
     }
   }
 
@@ -143,7 +144,7 @@ class AudioTranscriptScan {
     do {
       if (!this.video.paused && this.video.currentTime > end + 0.2) return;
       result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm });
-      if (result?.retry) await this.wait(750);
+      if (result?.retry) await this.wait(150);
       if (this.done) return;
     } while (result?.retry);
     if (!result || result.cancelled || result.error) throw new Error(result?.error || 'Phiên nhận diện đã dừng.');

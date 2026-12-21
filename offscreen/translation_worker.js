@@ -1,3 +1,4 @@
+import { TextStreamer } from './vendor/transformers.web.min.js';
 import { pipeline } from './model_runtime.js';
 
 // A single quantized model handles both directions, even in auto mode.
@@ -16,7 +17,7 @@ function reportProgress({ file, status, loaded, total, progress }) {
   self.postMessage({ status: overall === 100 ? 'Đang khởi tạo bộ dịch…' : 'Đang nạp gói dịch · ' + overall + '%' });
 }
 
-self.onmessage = async ({ data: { direction, text } }) => {
+self.onmessage = async ({ data: { direction, text, stream } }) => {
   try {
     translator ??= await pipeline('translation', 'Xenova/m2m100_418M', {
       device: 'wasm',
@@ -25,7 +26,22 @@ self.onmessage = async ({ data: { direction, text } }) => {
     });
     if (!text) return self.postMessage({ ready: true });
     const [src_lang, tgt_lang] = direction.split('-');
-    const [out] = await translator(text, { src_lang, tgt_lang, num_beams: 1, max_new_tokens: 96 });
+    // Stream only to the live overlay. The history, cache and timed
+    // captions receive only the complete output of the same inference.
+    let partial = '', lastSent = -Infinity;
+    const options = { src_lang, tgt_lang, num_beams: 1, max_new_tokens: 96 };
+    if (stream) options.streamer = new TextStreamer(translator.tokenizer, {
+      skip_prompt: true,
+      callback_function(chunk) {
+        partial += chunk;
+        const now = performance.now();
+        if (partial.trim() && now - lastSent >= 120) {
+          lastSent = now;
+          self.postMessage({ partial: partial.trim() });
+        }
+      }
+    });
+    const [out] = await translator(text, options);
     // A short fragment can produce EOS immediately. Keep the model alive.
     const translatedText = out?.translation_text?.trim() || '';
     self.postMessage({ translatedText, provider: translatedText ? 'M2M100' : '', empty: !translatedText });

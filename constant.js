@@ -117,6 +117,7 @@
         whisperBrowserDevice: 'auto',
         whisperBrowserTranslation: 'local',
         whisperUseTimeline: true,
+        whisperPreloadTranslation: false,
         whisperEndpoint: CONFIG.DEFAULT_WHISPER_ENDPOINT,
         whisperModel: CONFIG.DEFAULT_WHISPER_MODEL,
         whisperDirection: 'ja-vi', // 'ja-vi' | 'vi-ja' | 'auto'

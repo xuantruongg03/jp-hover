@@ -4,7 +4,8 @@ const { chromium } = require('playwright-core');
 
 async function main() {
   const ctx = await chromium.launchPersistentContext('', {
-    channel: 'chrome', headless: true, ignoreDefaultArgs: ['--disable-extensions'],
+    ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: 'chrome' }),
+    headless: true, ignoreDefaultArgs: ['--disable-extensions'],
     args: ['--enable-unsafe-extension-debugging']
   });
   try {
