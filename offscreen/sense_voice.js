@@ -54,15 +54,23 @@ export async function loadSenseVoice(report) {
     // Skip the language, emotion, event and normalization predictions.
     const [, count, size] = logits.dims;
     let prev = -1, text = '';
+    const boundaries = [];
+    const normalize = value => value.replace(/▁/gu, ' ').replace(/(?<=[ぁ-ヿ一-龯]) +(?=[ぁ-ヿ一-龯])/gu, '').trim();
     const data = logits.data;
     for (let i = 4; i < count; i++) {
       const start = i * size;
       let best = 0;
       for (let j = 1; j < size; j++) if (data[start + j] > data[start + best]) best = j;
-      if (best && best !== prev) text += tokens[best];
+      if (best && best !== prev) {
+        // One CTC step spans six 10 ms frames. Keep the first token time
+        // after a full stop, even when speakers leave no acoustic pause.
+        if (/[。！？!?]$/u.test(text) && /[ぁ-ヿ一-龯A-Za-z0-9]/u.test(tokens[best])) {
+          boundaries.push({ index: normalize(text).length, seconds: (i - 4) * 0.06 });
+        }
+        text += tokens[best];
+      }
       prev = best;
     }
-    text = text.replace(/▁/gu, ' ').replace(/(?<=[ぁ-ヿ一-龯]) +(?=[ぁ-ヿ一-龯])/gu, '').trim();
-    return { text, language: 'ja', device: 'wasm' };
+    return { text: normalize(text), boundaries, language: 'ja', device: 'wasm' };
   };
 }

@@ -26,6 +26,7 @@
   let inferenceMs = 0;
   let fastInferences = 0;
   let timelineActive = false;
+  let bufferedOnly = false;
 
   let mediaStream = null;
   let audioCtx = null;
@@ -297,7 +298,7 @@
           if (job.generation !== captureGeneration) job.respond({ cancelled: true });
           else job.respond({
             text: Utils.isLikelyWhisperHallucination(parsed.text, parsed) ? '' : parsed.text,
-            language: parsed.language
+            language: parsed.language, boundaries: parsed.boundaries
           });
           continue;
         }
@@ -341,6 +342,41 @@
     isProcessingQueue = false;
   }
 
+  // SenseVoice is import-only. Prepare the worker while the learner browses
+  // YouTube, without asking for a media stream or downloading another model.
+  let standby = null;
+  let standbyTimer;
+  function createBrowserCaption(config) {
+    const instance = new BrowserCaption(config, status => {
+      if (browserCaption === instance) {
+        chrome.runtime.sendMessage({ action: 'OFFSCREEN_MODEL_STATUS', status }).catch(() => {});
+      }
+    }, status => {
+      if (browserCaption === instance && isCapturing) {
+        chrome.runtime.sendMessage({ action: 'OFFSCREEN_TRANSLATION_STATUS', status }).catch(() => {});
+      }
+    });
+    return instance;
+  }
+
+  function prepareSenseVoice() {
+    if (isCapturing || standby) return;
+    const instance = standby = createBrowserCaption({ whisperBrowserModel: 'sense-ja' });
+    instance.startup = instance.load();
+    instance.startup.catch(() => {
+      if (standby === instance) {
+        standby = null;
+        instance.close();
+      }
+    });
+    standbyTimer = setTimeout(() => {
+      if (standby === instance) {
+        standby = null;
+        instance.close();
+      }
+    }, 90000);
+  }
+
   function startWhisper() {
     if (!browserCaption || modelStarted) return;
     const instance = browserCaption;
@@ -350,8 +386,9 @@
       // Only initialize already-installed language packs before the first sound.
       instance.warmChrome(activeConfig.whisperDirection);
     }
-    instance.load().then(() => {
+    (instance.startup || instance.load()).then(() => {
       if (browserCaption !== instance) return;
+      if (instance.startup) instance.onStatus('SenseVoice · Nhật · CPU');
       browserReady = true;
       drainQueue();
     }).catch(error => {
@@ -364,7 +401,74 @@
     });
   }
 
-  async function startCapture(streamId, config = {}) {
+  async function attachTabAudio(streamId) {
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        mandatory: {
+          chromeMediaSource: 'tab',
+          chromeMediaSourceId: streamId
+        }
+      },
+      video: false
+    });
+
+    const audioTrack = mediaStream.getAudioTracks()[0];
+    if (!audioTrack) {
+      throw new Error('Không tìm thấy luồng âm thanh trên tab này.');
+    }
+
+    audioTrack.addEventListener('ended', () => {
+      if (isCapturing) {
+        stopCapture().then(() => {
+          chrome.runtime.sendMessage({ action: 'OFFSCREEN_STREAM_ENDED' }).catch(() => {});
+        });
+      }
+    });
+
+    audioCtx = new AudioContext();
+    if (audioCtx.state === 'suspended') {
+      await audioCtx.resume();
+    }
+
+    sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+    // Keep tab audio audible to the user while capturing
+    sourceNode.connect(audioCtx.destination);
+
+    muteGainNode = audioCtx.createGain();
+    muteGainNode.gain.value = 0;
+    muteGainNode.connect(audioCtx.destination);
+
+    let workletAttached = false;
+    if (audioCtx.audioWorklet && typeof audioCtx.audioWorklet.addModule === 'function') {
+      try {
+        await audioCtx.audioWorklet.addModule(chrome.runtime.getURL('offscreen/vad_processor.js'));
+        workletNode = new AudioWorkletNode(audioCtx, 'zyno-vad-processor');
+        workletNode.port.onmessage = (event) => {
+          if (event && event.data && audioCtx) {
+            processAudioFrame(event.data, audioCtx.sampleRate);
+          }
+        };
+        sourceNode.connect(workletNode);
+        workletNode.connect(muteGainNode);
+        workletAttached = true;
+      } catch (_) {
+        workletAttached = false;
+      }
+    }
+
+    if (!workletAttached) {
+      scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      scriptNode.onaudioprocess = (event) => {
+        if (!event || !event.inputBuffer || !audioCtx) return;
+        const channel = event.inputBuffer.getChannelData(0);
+        processAudioFrame(new Float32Array(channel), audioCtx.sampleRate);
+      };
+      sourceNode.connect(scriptNode);
+      scriptNode.connect(muteGainNode);
+    }
+  }
+
+  async function startCapture(streamId, config = {}, timelineOnly = false) {
     await stopCapture();
 
     activeConfig = { ...(config || {}) };
@@ -372,76 +476,14 @@
     inferenceMs = 0;
     fastInferences = 0;
     timelineActive = false;
+    bufferedOnly = timelineOnly;
     captureGeneration += 1;
     isCapturing = true;
     isPaused = false;
     resetVadState();
 
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          mandatory: {
-            chromeMediaSource: 'tab',
-            chromeMediaSourceId: streamId
-          }
-        },
-        video: false
-      });
-
-      const audioTrack = mediaStream.getAudioTracks()[0];
-      if (!audioTrack) {
-        throw new Error('Không tìm thấy luồng âm thanh trên tab này.');
-      }
-
-      audioTrack.addEventListener('ended', () => {
-        if (isCapturing) {
-          stopCapture().then(() => {
-            chrome.runtime.sendMessage({ action: 'OFFSCREEN_STREAM_ENDED' }).catch(() => {});
-          });
-        }
-      });
-
-      audioCtx = new AudioContext();
-      if (audioCtx.state === 'suspended') {
-        await audioCtx.resume();
-      }
-
-      sourceNode = audioCtx.createMediaStreamSource(mediaStream);
-      // Keep tab audio audible to the user while capturing
-      sourceNode.connect(audioCtx.destination);
-
-      muteGainNode = audioCtx.createGain();
-      muteGainNode.gain.value = 0;
-      muteGainNode.connect(audioCtx.destination);
-
-      let workletAttached = false;
-      if (audioCtx.audioWorklet && typeof audioCtx.audioWorklet.addModule === 'function') {
-        try {
-          await audioCtx.audioWorklet.addModule(chrome.runtime.getURL('offscreen/vad_processor.js'));
-          workletNode = new AudioWorkletNode(audioCtx, 'zyno-vad-processor');
-          workletNode.port.onmessage = (event) => {
-            if (event && event.data && audioCtx) {
-              processAudioFrame(event.data, audioCtx.sampleRate);
-            }
-          };
-          sourceNode.connect(workletNode);
-          workletNode.connect(muteGainNode);
-          workletAttached = true;
-        } catch (_) {
-          workletAttached = false;
-        }
-      }
-
-      if (!workletAttached) {
-        scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
-        scriptNode.onaudioprocess = (event) => {
-          if (!event || !event.inputBuffer || !audioCtx) return;
-          const channel = event.inputBuffer.getChannelData(0);
-          processAudioFrame(new Float32Array(channel), audioCtx.sampleRate);
-        };
-        sourceNode.connect(scriptNode);
-        scriptNode.connect(muteGainNode);
-      }
+      if (!timelineOnly) await attachTabAudio(streamId);
 
       // Preserve the service worker's session state across long pauses or
       // silent tracks where the worklet isn't producing audio-level messages.
@@ -451,18 +493,17 @@
         }
       }, 20000);
       if (activeConfig.whisperPreset === 'browser') {
-        const instance = new BrowserCaption(activeConfig, status => {
-          if (browserCaption === instance) {
-            chrome.runtime.sendMessage({ action: 'OFFSCREEN_MODEL_STATUS', status }).catch(() => {});
-          }
-        }, status => {
-          if (browserCaption === instance && isCapturing) {
-            chrome.runtime.sendMessage({ action: 'OFFSCREEN_TRANSLATION_STATUS', status }).catch(() => {});
-          }
-        });
-        browserCaption = instance;
+        const instance = activeConfig.whisperBrowserModel === 'sense-ja' ? standby : null;
+        clearTimeout(standbyTimer);
+        if (!instance) standby?.close();
+        standby = null;
+        browserCaption = instance || createBrowserCaption(activeConfig);
         // Give the page one chance to supply timed text before allocating
         // the speech model. Scans can start it immediately.
+        if (timelineOnly) {
+          // OFFSCREEN_TIMELINE starts the model only for an actual scan.
+          return { success: true };
+        }
         if (activeConfig.whisperUseTimeline) {
           modelStartTimer = setTimeout(() => {
             modelStartTimer = null;
@@ -550,8 +591,14 @@
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || msg.target !== 'offscreen') return false;
 
+    if (msg.action === 'OFFSCREEN_PREPARE_SENSE') {
+      prepareSenseVoice();
+      sendResponse({ success: true });
+      return false;
+    }
+
     if (msg.action === 'OFFSCREEN_START_CAPTURE') {
-      startCapture(msg.streamId, msg.config).then(sendResponse);
+      startCapture(msg.streamId, msg.config, msg.timelineOnly).then(sendResponse);
       return true;
     }
 
@@ -613,7 +660,7 @@
       captureGeneration++;
       resetVadState();
       pendingQueue = [];
-      if (!timelineActive || msg.scanning) startWhisper();
+      if ((!timelineActive && !bufferedOnly) || msg.scanning) startWhisper();
       if (timelineActive && msg.scanning) warmLocalTranslator();
       sendResponse({ success: true });
       return false;

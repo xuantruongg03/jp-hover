@@ -43,17 +43,19 @@ Khác biệt hoàn toàn với các phần mềm thương mại đắt đỏ (nh
 
 1. Trong popup, mở **Phụ đề âm thanh** và chọn **Trong trình duyệt**. Cài đặt mới dùng chế độ này. Nếu đã lưu cấu hình máy chủ, bạn có thể chuyển qua lại khi đã dừng thu âm.
 2. Chọn chiều dịch và **Trên máy · Tự động**. Nếu thấy nút **Tải gói dịch Chrome**, bấm và giữ popup mở đến khi tải xong. Nếu Chrome Translator chưa sẵn sàng, tiện ích tự tải M2M100 từ Hugging Face khi phát hiện âm thanh hoặc cần dịch phụ đề (khoảng 640 MB dùng chung cho cả hai chiều). Nếu muốn chuẩn bị khi video còn tạm dừng, chọn **Nạp bộ dịch ngay khi bật nghe trực tiếp** trước khi bật phụ đề. Tùy chọn này mặc định tắt. Bạn có thể đóng popup trong lúc tải M2M100. Mô hình được lưu vào bộ nhớ đệm để dùng lại khi không có mạng.
-3. Mở tab có video, nhấn **Alt+L** để bật hoặc tắt. Bạn có thể tiếp tục xem bình thường. Nếu cần nhận diện trực tiếp, lời thoại trong lúc tải Whisper có thể bị bỏ qua.
+3. Trên YouTube, giữ **Tự chọn phụ đề và quét nền trên YouTube** và **Tự bật khi mở video YouTube** ở trạng thái bật. Chọn **Dịch** rồi mở video như bình thường. Với dữ liệu tương thích, phụ đề tự xuất hiện mà không cần bấm **Alt+L**, tạm dừng hay bấm **Quét nền**. Nhấn **Alt+L** để tắt trên video hiện tại. Tắt **Tự bật khi mở video YouTube** nếu muốn tự chọn thời điểm bật cho mọi video.
 4. Muốn chuyển phụ đề sang video ở tab khác, nhấn **Alt+L** trên tab đó hoặc chọn **Chuyển phụ đề sang tab này** trong popup. Tiện ích chỉ thu âm một tab mỗi lần.
 
 **Đọc âm thanh trong khi xem video**
 
-1. Chọn **Trong trình duyệt**, chọn chiều dịch và bật **Dịch**. Bật **Tự chọn phụ đề và quét nền trên YouTube** để dùng phụ đề có mốc thời gian hoặc tự đọc trước phần âm thanh tương thích đã nạp. Bạn cũng có thể bấm **Quét nền** hoặc **Dừng quét** trên khung phụ đề. Video giữ nguyên âm lượng, tốc độ và vị trí phát.
-2. Trên YouTube, tiện ích giữ trong RAM tối đa 2 MiB dữ liệu âm thanh WebM/Opus vừa được trình phát nạp cho mỗi luồng, kể từ lúc mở trang. Chỉ khi đang quét, tiện ích mới giải mã dữ liệu này cho mô hình nhận dạng. Không mở thêm trình phát hoặc tải lại video. Ngoài YouTube, chế độ quét thủ công hỗ trợ tệp Blob cùng nguồn dài tối đa 10 phút, dung lượng tối đa 32 MiB.
-3. Phụ đề xuất hiện theo thời gian phát khi từng câu sẵn sàng. Tiện ích theo dõi tối đa 60 phút từ lúc bật, tùy lượng âm thanh trình phát đã nạp. Máy chậm, tua nhanh hoặc tải mô hình lần đầu có thể khiến vài câu bị trễ hoặc bỏ qua. Nếu không có dữ liệu tương thích, tiện ích quay lại phụ đề có sẵn hoặc nghe trực tiếp. Livestream và nội dung được bảo vệ không hỗ trợ quét nền.
-
-**Để thấy bản dịch ngay từ đầu câu**, tạm dừng video sau khi đã nạp được âm thanh, bật phụ đề bằng **Alt+L** rồi bấm **Quét nền** nếu chưa có phụ đề và tiện ích chưa tự quét. Chờ vài câu đầu được xử lý rồi phát tiếp. [Xem cách đo độ đồng bộ trên Chrome](docs/live-audio.md#đọc-trước-âm-thanh).
+1. Chế độ tự bật áp dụng cho tab đang xem tại `youtube.com/watch` với **Trong trình duyệt** và **Trên máy · Tự động** hoặc **Mẫu câu Nhật → Việt**. Tiện ích chờ qua quảng cáo, ưu tiên phụ đề có mốc thời gian rồi tự đọc trước âm thanh đã nạp. Chế độ này không xin luồng thu âm tab, không đổi âm lượng, tốc độ hay vị trí phát.
+2. Trên YouTube, tiện ích giữ trong RAM tối đa 2 MiB gói âm thanh WebM/Opus hoặc MP4/AAC phân mảnh cho mỗi luồng. Chỉ khi quét, tiện ích mới giải mã các gói này. Nếu đã chọn và nhập SenseVoice, tiện ích có thể nạp sẵn mô hình trên trang chủ, trang kết quả tìm kiếm hoặc trang xem video. Mô hình chờ tối đa 90 giây nếu chưa có phiên sử dụng.
+3. Phụ đề hiện theo đồng hồ video. Mỗi lần quét theo dõi tối đa 60 phút. Khi mở thẳng video, mô hình chưa sẵn sàng, tua nhanh hoặc mạng chậm, có thể trễ hoặc thiếu câu đầu. Nếu không thấy khung, hãy thử **Alt+L** để nghe trực tiếp. Phiên thu âm trực tiếp cần thao tác của bạn. Livestream và nội dung được bảo vệ không hỗ trợ quét nền. Ngoài YouTube, có thể bấm **Quét nền** với tệp Blob cùng nguồn dài tối đa 10 phút và tối đa 32 MiB.
 4. Khi quét xong, văn bản và mốc thời gian được giữ trong bộ nhớ trang cho cùng video. Bấm **Xóa bản quét** để bỏ kết quả. Tải lại hoặc đóng trang sẽ mất bản quét.
+
+**Lỗi `Error starting tab capture`** — Sau khi cập nhật, bấm tải lại tiện ích tại `chrome://extensions` và tải lại cả tab YouTube để mã theo dõi âm thanh chạy từ lúc mở trang. Trên video tương thích, nút bật trong popup cũng dùng dữ liệu video. Khi cần thu trực tiếp, Chrome sẽ được yêu cầu cấp một mã luồng mới nếu khởi động thất bại. Nếu vẫn lỗi, dừng tiện ích khác đang thu cùng tab rồi thử lại.
+
+[Xem kết quả thử và các giới hạn của chế độ tự bật](docs/live-audio.md#tự-bật-trên-youtube)
 
 **Video có phụ đề** — Với YouTube, mở phần mô tả, chọn **Hiện bản chép lời** và chọn đúng ngôn ngữ đang nghe. Khi đọc được bản chép lời hoặc phụ đề HTML5 có mốc thời gian, khung hiện **Đọc trước · 15 giây**. Nếu video có hai đường phụ đề HTML5 Nhật và Việt, tiện ích ghép các câu có mốc thời gian trùng khớp và chỉ dịch phần còn thiếu. Khi dịch chậm, tiện ích ưu tiên câu có thể hiển thị kịp trong 15 giây sắp tới. Chế độ dịch trực tuyến sẽ gửi cả phần văn bản cần dịch trước cho dịch vụ đã chọn.
 

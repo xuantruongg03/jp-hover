@@ -24,3 +24,12 @@ test('unsupported, incomplete or ambiguous phrases do not get a partial answer',
     assert.equal(translate(source), '', source);
   }
 });
+
+test('spoken comparison and quoted-word questions require a complete supported construction', () => {
+  assert.equal(translate('一番面白かった映画はどれですか？'), 'Phim nào thú vị nhất?');
+  assert.equal(translate('今までで一番難しかった仕事は何？'), 'Công việc nào khó nhất từ trước đến nay?');
+  assert.equal(translate('努力ってどういう意味？'), '“努力” có nghĩa là gì?');
+  assert.equal(translate('勉強とはどういうどういう意味ですか？'), '“勉強” có nghĩa là gì?');
+  assert.equal(translate('今までで一番面白い映画は'), '');
+  assert.equal(translate('努力ってどういう意味か説明します。'), '');
+});

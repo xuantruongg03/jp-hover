@@ -36,6 +36,9 @@ const assert = require('node:assert/strict');
         return { translatedText: 'vi ' + text };
       };
     });
+    // This test owns a simulated live session. The automatic no-capture
+    // startup path is exercised separately in caption_start.chrome.cjs.
+    await sw.evaluate(() => chrome.storage.local.set({ jpSettings: { whisperAutoYouTube: false } }));
     const p = await ctx.newPage();
     p.setDefaultTimeout(12000);
     p.on('pageerror', err => console.log(err.message));

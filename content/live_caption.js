@@ -46,6 +46,7 @@
       this.timeline = new CaptionTimeline(this);
       this.drag = null;
 
+      this.youtube = typeof location !== 'undefined' && /(^|\.)youtube\.com$/.test(location.hostname);
       this.loadSettings();
       this.initListeners();
     }
@@ -71,6 +72,12 @@
     loadSettings() {
       const apply = (s) => {
         if (!s || typeof s !== 'object') return;
+        if (this.youtube) {
+          const enabled = JPConstants.autoYouTubeEnabled(s);
+          if (enabled && !this.autoEnabled) this.dismissedVideo = null;
+          this.autoEnabled = enabled;
+          if (enabled) this.scheduleYouTube();
+        }
         this.autoPauseOnHover = s.autoPauseVideoOnHover === true;
         this.config = {
           ...this.config,
@@ -84,7 +91,7 @@
 
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
         chrome.storage.local.get(['jpSettings'], (res) => {
-          if (res && res.jpSettings) apply(res.jpSettings);
+          apply(res?.jpSettings || {});
         });
         if (chrome.storage.onChanged) {
           chrome.storage.onChanged.addListener((changes, area) => {
@@ -114,6 +121,57 @@
       this.syncControlsUI();
       if (this.currentSegment) this.renderSegment(this.currentSegment, false);
       if (this.showHistory) this.renderHistoryList();
+    }
+
+    // No tab capture or synthetic clicks. Only request a session if this
+    // document can already supply timed subtitles or a playable audio packet.
+    youtubeSource(direction = this.config.whisperDirection) {
+      if (!this.youtube || document.hidden || !JPConstants.youtubeWatchId(location.href)) return null;
+      const video = this.findActiveVideo();
+      if (!video?.closest('#movie_player') || !AudioTranscriptScan.eligible(video) ||
+          video.ended || video.seeking || video.duration - video.currentTime < 1) return null;
+      const track = Array.from(video.textTracks).some(t => {
+        const lang = t.language.split('-')[0];
+        return ['captions', 'subtitles'].includes(t.kind) && ['ja', 'vi'].includes(lang) &&
+          (direction === 'auto' || direction.startsWith(lang + '-')) && (t.cues?.length || t.mode === 'disabled');
+      });
+      if (track || document.querySelector('transcript-segment-view-model, ytd-transcript-segment-renderer')) return video;
+      const packet = AudioTranscriptScan.packet(video, video.currentTime);
+      return packet && packet.start <= video.currentTime + 0.05 && video.currentTime - packet.start < 11 ? video : null;
+    }
+
+    scheduleYouTube() {
+      if (this.youtubeQueued || document.hidden) return;
+      this.youtubeQueued = true;
+      queueMicrotask(() => {
+        this.youtubeQueued = false;
+        const id = JPConstants.youtubeWatchId(location.href);
+        if (this.lastVideo !== id) {
+          this.lastVideo = id;
+          this.dismissedVideo = null;
+        }
+        if (!id) {
+          if (this.timelineOnly) this.leaveYouTube();
+          return;
+        }
+        if (this.isActive) {
+          this.timeline.sync(this.findActiveVideo());
+          return;
+        }
+        if (!this.autoEnabled || this.dismissedVideo === id || this.startingAuto ||
+            !chrome.runtime?.id || !this.youtubeSource()) return;
+        this.startingAuto = true;
+        chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_AUTO_START', videoId: id })
+          .then(response => {
+            if (!response?.success) this.dismissedVideo = id;
+            else if (!JPConstants.youtubeWatchId(location.href)) this.leaveYouTube();
+          }).catch(() => { this.dismissedVideo = id; })
+          .finally(() => { this.startingAuto = false; });
+      });
+    }
+
+    leaveYouTube() {
+      chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_AUTO_LEAVE' }).catch(() => {});
     }
 
     findActiveVideo() {
@@ -517,7 +575,7 @@
           this.statusLabel.textContent = this.translationStatus || (scanning
             ? (this.modelStatus?.startsWith('Đang') ? this.modelStatus : 'Quét nền · ' + this.timeline.rows.length + ' câu')
             : this.timeline.active ? (this.timeline.prepared ? 'Bản quét · ' + this.timeline.rows.length + ' câu'
-              : 'Đọc trước · 15 giây') : this.modelStatus || 'Đang nghe Whisper');
+              : 'Đọc trước · 15 giây') : this.timelineOnly ? 'Chờ dữ liệu video · Alt+L để tắt' : this.modelStatus || 'Đang nghe Whisper');
         }
       }
     }
@@ -799,6 +857,7 @@
           this.clearSegment();
           this.session = state.startedAt;
         }
+        this.timelineOnly = Boolean(state.timelineOnly);
         this.modelStatus = state.modelStatus || '';
         this.translationStatus = state.translationStatus || '';
         if (!this.isActive && this.errorBanner) this.errorBanner.hidden = true;
@@ -817,12 +876,17 @@
           if (!document.hidden) this.timeline.sync(this.findActiveVideo());
         }, 750);
       } else {
+        if (this.isActive && this.youtube && !document.hidden) {
+          // Closing the overlay, Alt+L or a model error must not cause a restart loop.
+          this.dismissedVideo = JPConstants.youtubeWatchId(location.href);
+        }
         this.setInactive();
       }
     }
 
     setInactive() {
       this.timeline.stop();
+      this.timelineOnly = false;
       clearInterval(this.anchorTimer);
       this.anchorTimer = null;
       this.drag = null;
@@ -847,14 +911,32 @@
         }
         window.addEventListener('resize', update);
         window.addEventListener('focus', update);
-        window.addEventListener('pagehide', () => this.setInactive());
+        if (this.youtube) {
+          const updatePlayer = () => this.scheduleYouTube();
+          for (const event of ['loadedmetadata', 'durationchange', 'playing', 'seeked', 'yt-navigate-finish',
+            'zyno:audio-ready', 'visibilitychange']) {
+            document.addEventListener(event, updatePlayer, true);
+          }
+          // A player can replace an ad or add tracks without changing the URL.
+          document.addEventListener('timeupdate', () => {
+            if (!this.isActive && this.autoEnabled && !this.dismissedVideo) this.scheduleYouTube();
+          }, true);
+        }
+        window.addEventListener('pagehide', () => {
+          if (this.youtube && (this.timelineOnly || this.startingAuto)) this.leaveYouTube();
+          this.setInactive();
+        });
         window.addEventListener('blur', () => { this.drag = null; });
       }
 
       if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
         let revision = 0;
-        chrome.runtime.onMessage.addListener((msg) => {
+        chrome.runtime.onMessage.addListener((msg, sender, respond) => {
           if (!msg) return;
+          if (msg.action === 'LIVE_CAPTION_CHECK_SOURCE') {
+            respond({ ready: Boolean(this.youtubeSource(msg.direction)) });
+            return;
+          }
           if (msg.action === 'LIVE_CAPTION_STATE') {
             revision++;
             this.setActiveState(msg.state);

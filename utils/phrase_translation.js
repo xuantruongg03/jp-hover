@@ -21,6 +21,10 @@
     新聞: 'báo', 音楽: 'nhạc', 写真: 'ảnh', 切符: 'vé', 日本語: 'tiếng Nhật', 英語: 'tiếng Anh',
     ベトナム語: 'tiếng Việt', 漢字: 'chữ Hán', ひらがな: 'hiragana', カタカナ: 'katakana'
   }));
+  const experiences = new Map(Object.entries({
+    旅行: 'chuyến đi', 試合: 'trận đấu', 授業: 'buổi học', 仕事: 'công việc',
+    イベント: 'sự kiện', 思い出: 'kỷ niệm', 経験: 'trải nghiệm', 料理: 'món ăn'
+  }));
   const adjectives = new Map(Object.entries({
     楽し: 'vui', 面白: 'thú vị', おもしろ: 'thú vị', 美味し: 'ngon', おいし: 'ngon',
     嬉し: 'vui mừng', 忙し: 'bận', 難し: 'khó', 優し: 'dịu dàng', 暑: 'nóng', 寒: 'lạnh',
@@ -58,6 +62,18 @@
     const phrase = clean.replace(/\s+/gu, '').replace(/[。?!]+$/u, '');
     if (!phrase || phrase.length > 64) return '';
     if (fixed.has(phrase)) return fixed.get(phrase);
+    // Only match complete questions. Preserve the quoted Japanese term
+    // when the speaker asks what it means rather than using its gloss.
+    const meaning = /^([ぁ-ヿ一-龯ー]{1,16})(?:って|とは)(?:どういう){1,2}意味(?:ですか)?$/u.exec(phrase);
+    if (meaning) return '“' + meaning[1] + '” có nghĩa là gì?';
+    const best = /^(?:今までで、?)?(?:一番|1番)(.+?)(い|かった)(.+?)(?:って|は)(何|なに|どれ)(?:ですか)?$/u.exec(phrase);
+    if (best && adjectives.has(best[1])) {
+      const noun = experiences.get(best[3]) || objects.get(best[3]);
+      if (noun && !/^(何|なに|これ|それ|あれ)$/u.test(best[3])) {
+        return sentence(noun + ' nào ' + adjectives.get(best[1]) + ' nhất' +
+          (phrase.startsWith('今までで') ? ' từ trước đến nay' : ''), true);
+      }
+    }
     const location = /^(.+?)(?:は|って)どこ(?:ですか)?$/u.exec(phrase);
     if (location && places.has(location[1])) return sentence(places.get(location[1]) + ' ở đâu', true);
     if (/^(どこ|何処)(ですか)?$/u.test(phrase)) return 'Ở đâu?';

@@ -1,0 +1,121 @@
+// Run with a real WebM/Opus or fragmented M4A file and the imported SenseVoice model.
+// Only the watch page and player are local fixtures. Chrome handles MSE,
+// unpacked MV3 scripts, decoding, speech recognition and translation.
+const { chromium } = require('playwright-core');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const [modelDir, audio] = process.argv.slice(2);
+const online = audio?.startsWith('https://www.youtube.com/watch?');
+const url = online ? audio : 'https://www.youtube.com/watch?v=localSpeech';
+
+async function main() {
+  const ctx = await chromium.launchPersistentContext('', {
+    ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: 'chrome' }),
+    headless: true, ignoreDefaultArgs: ['--disable-extensions', '--mute-audio'],
+    args: ['--enable-unsafe-extension-debugging', '--autoplay-policy=no-user-gesture-required']
+  });
+  try {
+    const cdp = await ctx.browser().newBrowserCDPSession();
+    const { id } = await cdp.send('Extensions.loadUnpacked', { path: process.cwd() });
+    const sw = ctx.serviceWorkers().find(w => w.url().includes(id)) || await ctx.waitForEvent('serviceworker');
+    const setup = await ctx.newPage();
+    await setup.goto('chrome-extension://' + id + '/popup/models.html#sense-ja');
+    await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Chưa lưu'));
+    await setup.locator('#files').setInputFiles(['model.int8.onnx', 'tokens.txt'].map(n => path.resolve(modelDir, n)));
+    await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Đã lưu'));
+    await sw.evaluate(async () => {
+      const { jpSettings } = await chrome.storage.local.get('jpSettings');
+      await chrome.storage.local.set({ jpSettings: { ...jpSettings, whisperBrowserModel: 'sense-ja',
+        whisperShowFurigana: false, whisperBrowserTranslation: 'local', whisperDirection: 'ja-vi' } });
+    });
+    await setup.close();
+    const page = await ctx.newPage();
+    page.on('pageerror', err => console.error(err.message));
+    if (!online && process.env.BROWSE_MS) {
+      const home = 'https://www.youtube.com/';
+      await page.route(home, route => route.fulfill({ contentType: 'text/html', body: '<title>Local home</title>' }));
+      await page.goto(home);
+      await page.waitForTimeout(Number(process.env.BROWSE_MS));
+    }
+    if (!online) {
+      await page.route(url, route => route.fulfill({ contentType: 'text/html',
+        body: '<div id="movie_player"><video style="width:960px;height:540px"></video></div>' }));
+    }
+    console.log('Chrome', ctx.browser().version(), online ? url : 'Local MSE player');
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForSelector('#movie_player video');
+    const result = await page.evaluate(async ({ encoded, mime }) => {
+      const video = document.querySelector('#movie_player video');
+      const events = [], lines = [];
+      for (const name of ['pause', 'seeking', 'ratechange', 'volumechange']) {
+        video.addEventListener(name, () => { if (!video.ended) events.push([name, video.currentTime]); });
+      }
+      let observed, startedAt;
+      function watch() {
+        const root = document.querySelector('#jp-live-caption-root')?.shadowRoot;
+        if (!root || observed) return;
+        observed = true;
+        startedAt = video.currentTime;
+        const record = () => {
+          const original = root.querySelector('#jp-lc-primary')?.textContent;
+          const sub = root.querySelector('#jp-lc-secondary');
+          if (!original || !sub || !/[ぁ-ヿ一-龯]/u.test(original)) return;
+          const translation = sub.hidden ? '' : sub.textContent;
+          const t = video.currentTime;
+          if (lines.at(-1)?.original !== original) lines.push({ t, original });
+          if (translation && !lines.at(-1).translation) Object.assign(lines.at(-1), { translatedAt: t, translation });
+        };
+        new MutationObserver(record).observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
+        record();
+      }
+      new MutationObserver(watch).observe(document.body, { childList: true, subtree: true });
+      watch();
+      if (encoded) {
+        const stream = new MediaSource();
+        video.src = URL.createObjectURL(stream);
+        await new Promise(resolve => stream.onsourceopen = resolve);
+        const buffer = stream.addSourceBuffer(mime);
+        const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+        const append = chunk => new Promise((resolve, reject) => {
+          buffer.onupdateend = resolve;
+          buffer.onerror = () => reject(Error('MSE append failed'));
+          buffer.appendBuffer(chunk);
+        });
+        const play = video.play();
+        // Coalesced init data, split cluster bodies and multiple clusters.
+        for (let i = 0; i < bytes.length; i += 75521) await append(bytes.subarray(i, i + 75521));
+        stream.endOfStream();
+        await play;
+      }
+      const openedAt = video.currentTime;
+      await Promise.race([new Promise(r => video.addEventListener('ended', r)), new Promise(r => setTimeout(r, 35000))]);
+      return { startedAt, openedAt, time: video.currentTime, ended: video.ended, lines, events,
+        status: document.querySelector('#jp-live-caption-root')?.shadowRoot.querySelector('#jp-lc-status-text')?.textContent };
+    }, {
+      encoded: online ? null : fs.readFileSync(audio).toString('base64'),
+      mime: audio.endsWith('.m4a') ? 'audio/mp4; codecs="mp4a.40.2"' : 'audio/webm; codecs="opus"'
+    });
+    const state = await sw.evaluate(async () => ({
+      timelineOnly: liveCaptionState.timelineOnly, active: liveCaptionState.active,
+      captures: (await chrome.tabCapture.getCapturedTabs()).length
+    }));
+    const report = JSON.stringify({ ...result, ...state }, null, 2);
+    if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, report + '\n');
+    console.log(report);
+    assert.equal(state.captures, 0);
+    assert.ok(state.active && state.timelineOnly && result.lines.length);
+    assert.ok(result.lines.some(line => line.translation), 'No Vietnamese line reached the overlay');
+    if (!online) {
+      assert.ok(result.ended);
+      assert.deepEqual(result.events, []);
+    }
+    if (process.env.REFERENCES) {
+      const expected = JSON.parse(fs.readFileSync(process.env.REFERENCES, 'utf8'));
+      assert.deepEqual(result.lines.map(line => [line.original.replace(/[。？]$/u, ''), line.translation]), expected);
+    }
+    if (process.env.EXPECT_LINES) assert.equal(result.lines.length, Number(process.env.EXPECT_LINES));
+    if (process.env.REQUIRE_TRANSLATION) assert.ok(result.lines.every(line => line.translation));
+  } finally { await ctx.close(); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -53,6 +53,7 @@ const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFA
     whisperBrowserDevice: 'auto',
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
+    whisperAutoYouTube: true,
     whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
@@ -114,6 +115,7 @@ function getLiveCaptionSnapshot() {
     modelStatus: liveCaptionState.modelStatus,
     translationStatus: liveCaptionState.translationStatus,
     timeline: liveCaptionState.timeline,
+    timelineOnly: Boolean(liveCaptionState.timelineOnly),
     scanning: liveCaptionState.scanning,
     prepared: liveCaptionState.prepared,
     config: liveCaptionState.config
@@ -187,7 +189,26 @@ function getTabCaptureStreamId(targetTabId) {
   });
 }
 
-async function stopLiveCaption(error = '') {
+// One offscreen document serves every tab. Serialize player changes with
+// manual starts/stops so a late auto-start cannot tear down a capture.
+let captionTransition = Promise.resolve();
+function changeCaptionSession(operation) {
+  const result = captionTransition.then(operation);
+  captionTransition = result.catch(() => {});
+  return result;
+}
+
+function stopLiveCaption(error = '') {
+  return changeCaptionSession(() => stopSession(error));
+}
+
+function releaseAutoDocument(documentId) {
+  return changeCaptionSession(() => {
+    if (documentId && liveCaptionState.autoDocument === documentId) return stopSession();
+  });
+}
+
+async function stopSession(error = '') {
   const previousTabId = liveCaptionState.tabId;
   try {
     await chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_STOP_CAPTURE' }).catch(() => {});
@@ -195,6 +216,8 @@ async function stopLiveCaption(error = '') {
   await closeOffscreenDocumentIfOpen();
 
   liveCaptionState.active = false;
+  liveCaptionState.autoDocument = null;
+  liveCaptionState.timelineOnly = false;
   liveCaptionState.timeline = false;
   liveCaptionState.scanning = liveCaptionState.prepared = false;
   LIVE_TRANSLATION_CACHE.clear();
@@ -218,7 +241,11 @@ function japaneseOnly(config) {
     (config.whisperBrowserModel === 'sense-ja' || config.whisperBrowserTranslation === 'phrases');
 }
 
-async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
+function startLiveCaptionForTab(tabId, overrideConfig = {}, auto = null) {
+  return changeCaptionSession(() => startSession(tabId, overrideConfig, auto));
+}
+
+async function startSession(tabId, overrideConfig, auto) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !tab.id) {
     return { success: false, error: 'Không tìm thấy tab đang mở để thu âm.' };
@@ -229,12 +256,20 @@ async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
     return { success: false, error: 'Không thể thu âm trên trang hệ thống của trình duyệt. Hãy mở trang có video (YouTube, Netflix, web học tập...).' };
   }
 
-  if (liveCaptionState.active) {
-    await stopLiveCaption();
-  }
-
   const settingsRes = await new Promise(r => chrome.storage.local.get(['jpSettings'], r));
   const savedSettings = settingsRes?.jpSettings || DEFAULT_SETTINGS;
+  if (auto) {
+    if (!tab.active || JPConstants.youtubeWatchId(tabUrl) !== auto.videoId ||
+        !JPConstants.autoYouTubeEnabled(savedSettings)) return { success: false };
+    if (liveCaptionState.active) {
+      // A foreground player can take over another automatic session only.
+      if (!liveCaptionState.autoDocument) return { success: false };
+      if (liveCaptionState.autoDocument === auto.documentId) {
+        return { success: true, state: getLiveCaptionSnapshot() };
+      }
+    }
+  }
+  if (liveCaptionState.active) await stopSession();
   const config = {
     whisperPreset: savedSettings.whisperPreset || 'browser',
     whisperBrowserModel: savedSettings.whisperBrowserModel || 'tiny',
@@ -258,31 +293,48 @@ async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
     if (japaneseOnly(config)) {
       config.whisperDirection = 'ja-vi';
     }
-    const streamId = await getTabCaptureStreamId(tab.id);
+    const hasBufferedSource = async () => {
+      if (config.whisperPreset !== 'browser' || !config.whisperUseTimeline || !JPConstants.youtubeWatchId(tabUrl)) return false;
+      const result = await chrome.tabs.sendMessage(tab.id, {
+        action: 'LIVE_CAPTION_CHECK_SOURCE', direction: config.whisperDirection
+      }, { frameId: 0 }).catch(() => null);
+      return result?.ready === true;
+    };
+    // Automatic playback has no user gesture granting tabCapture access.
+    // The popup can also use the buffered source without claiming the tab.
+    let timelineOnly = Boolean(auto) || await hasBufferedSource();
     await ensureOffscreenDocument();
-
-    const startRes = await chrome.runtime.sendMessage({
-      target: 'offscreen',
-      action: 'OFFSCREEN_START_CAPTURE',
-      streamId,
-      config
-    });
-
-    if (!startRes || !startRes.success) {
-      await closeOffscreenDocumentIfOpen();
-      return {
-        success: false,
-        error: (startRes && startRes.error) || 'Không thể khởi động luồng thu âm trong Offscreen Document.'
-      };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        // Chrome stream IDs are short-lived and single-use. Create each ID
+        // only after the receiver is ready, including after a device error.
+        const streamId = timelineOnly ? null : await getTabCaptureStreamId(tab.id);
+        const response = await chrome.runtime.sendMessage({
+          target: 'offscreen', action: 'OFFSCREEN_START_CAPTURE', timelineOnly, streamId, config
+        });
+        if (!response?.success) throw new Error(response?.error || 'Không thể khởi động luồng thu âm.');
+        break;
+      } catch (error) {
+        if (timelineOnly) throw error;
+        if (await hasBufferedSource()) {
+          timelineOnly = true;
+          continue;
+        }
+        if (attempt || !/starting tab capture|could not start audio source|notreadable|active stream/i.test(error.message)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
     }
 
+    liveCaptionState.timelineOnly = timelineOnly;
     liveCaptionState.active = true;
+    liveCaptionState.autoDocument = auto?.documentId;
     liveCaptionState.paused = false;
     liveCaptionState.tabId = tab.id;
     liveCaptionState.tabTitle = tab.title || '';
     liveCaptionState.startedAt = Date.now();
     liveCaptionState.lastError = '';
-    liveCaptionState.modelStatus = config.whisperPreset === 'browser' ? 'Đang nạp Whisper…' : '';
+    liveCaptionState.modelStatus = config.whisperPreset === 'browser'
+      ? (config.whisperBrowserModel === 'sense-ja' ? 'Đang nạp SenseVoice…' : 'Đang nạp Whisper…') : '';
     liveCaptionState.segmentSeq = 0;
     liveCaptionState.timeline = false;
     liveCaptionState.translationStatus = '';
@@ -297,7 +349,9 @@ async function startLiveCaptionForTab(tabId, overrideConfig = {}) {
     const rawMsg = err && err.message ? err.message : String(err || '');
     const friendlyMsg = /invoked|activeTab|permission/i.test(rawMsg)
       ? 'Hãy bấm mở Popup ZYNO Nihon hoặc nhấn phím tắt Alt+L trên tab video để cấp quyền thu âm tab.'
-      : (rawMsg || 'Không thể bắt đầu thu âm tab.');
+      : /starting tab capture|could not start audio source|notreadable|active stream/i.test(rawMsg)
+        ? 'Chrome không mở được âm thanh tab. Dừng phiên thu tab khác nếu có, tải lại trang rồi nhấn Alt+L. Trên YouTube, bật tự quét để dùng âm thanh đã nạp.'
+        : (rawMsg || 'Không thể bắt đầu thu âm tab.');
     return { success: false, error: friendlyMsg };
   }
 }
@@ -454,6 +508,10 @@ chrome.runtime.onStartup.addListener(() => {
 // Lắng nghe thay đổi storage để cập nhật badge kịp thời
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local') {
+    if (changes.jpSettings && liveCaptionState.autoDocument &&
+        !JPConstants.autoYouTubeEnabled(changes.jpSettings.newValue)) {
+      releaseAutoDocument(liveCaptionState.autoDocument);
+    }
     if (changes.jpSettings || changes.jpSavedWords) {
       chrome.storage.local.get(['jpSettings'], (res) => {
         const enabled = res && res.jpSettings ? res.jpSettings.enabled !== false : true;
@@ -511,6 +569,22 @@ chrome.commands.onCommand.addListener((command) => {
         });
       }
     }
+  });
+});
+
+chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
+  if (tabId === liveCaptionState.tabId && liveCaptionState.timelineOnly && change.url &&
+      !JPConstants.youtubeWatchId(change.url)) stopLiveCaption();
+  // Start reading the installed model while the page itself is loading.
+  // This does not create a caption session or access media in the tab.
+  if (!tab.active || (!change.url && change.status !== 'loading') ||
+      !/^https:\/\/([a-z0-9-]+\.)*youtube\.com\/(?:watch|results)?(?:[?#]|$)/i.test(change.url || tab.url)) return;
+  changeCaptionSession(async () => {
+    const { jpSettings } = await chrome.storage.local.get('jpSettings');
+    if (liveCaptionState.active || jpSettings?.whisperBrowserModel !== 'sense-ja' ||
+        !JPConstants.autoYouTubeEnabled(jpSettings)) return;
+    await ensureOffscreenDocument();
+    await chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_PREPARE_SENSE' });
   });
 });
 
@@ -798,17 +872,35 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.action === 'LIVE_CAPTION_AUTO_START') {
+    // sender.url can be the original document URL after YouTube's pushState.
+    // Check the live tab URL here and again when the queued start runs.
+    if (!sender.tab?.id || sender.frameId !== 0 || !sender.documentId || !msg.videoId ||
+        JPConstants.youtubeWatchId(sender.tab.url) !== msg.videoId ||
+        sender.origin !== new URL(sender.tab.url).origin) return false;
+    startLiveCaptionForTab(sender.tab.id, {}, { documentId: sender.documentId, videoId: msg.videoId })
+      .then(sendResponse, () => sendResponse({ success: false }));
+    return true;
+  }
+
+  if (msg.action === 'LIVE_CAPTION_AUTO_LEAVE') {
+    if (sender.tab?.id && sender.documentId) releaseAutoDocument(sender.documentId);
+    return false;
+  }
+
   if (msg.action === 'LIVE_CAPTION_GET_STATE') {
     // A new document after a reload may never have received the old player's
     // pagehide. Resume live capture until this page supplies its own cues.
-    if (liveCaptionState.timeline && sender.tab?.id === liveCaptionState.tabId &&
+    if (!liveCaptionState.autoDocument && liveCaptionState.timeline && sender.tab?.id === liveCaptionState.tabId &&
         sender.documentId !== liveCaptionState.timelineDocument) {
       liveCaptionState.timeline = false;
       liveCaptionState.scanning = liveCaptionState.prepared = false;
       chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_TIMELINE', active: false }).catch(() => {});
     }
     const state = getLiveCaptionSnapshot();
-    if (sender.tab && sender.tab.id !== state.tabId) state.active = false;
+    const popup = sender.tab && sender.url === chrome.runtime.getURL('popup/popup.html');
+    if (!popup && sender.tab && (sender.tab.id !== state.tabId ||
+        (liveCaptionState.autoDocument && sender.documentId !== liveCaptionState.autoDocument))) state.active = false;
     sendResponse({ success: true, state });
     return false;
   }
@@ -836,6 +928,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const cfg = state.config;
     if (!state.active || sender.tab?.id !== state.tabId || msg.session !== state.startedAt ||
         cfg?.whisperPreset !== 'browser') return false;
+    if (state.autoDocument && state.autoDocument !== sender.documentId) return false;
     if (msg.action === 'LIVE_CAPTION_TIMELINE') {
       state.scanning = msg.active === true && msg.scanning === true;
       state.prepared = msg.active === true && msg.prepared === true;
@@ -883,6 +976,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.action === 'LIVE_CAPTION_UPDATE_CONFIG') {
     const nextCfg = { ...(liveCaptionState.config || {}), ...(msg.config || {}) };
+    if (liveCaptionState.autoDocument && !JPConstants.autoYouTubeEnabled(nextCfg)) {
+      releaseAutoDocument(liveCaptionState.autoDocument).then(() => sendResponse({ success: true }));
+      return true;
+    }
     // Never redirect audio already captured in browser mode to a server.
     if (liveCaptionState.active) {
       for (const key of ['whisperPreset', 'whisperBrowserModel', 'whisperBrowserDevice', 'whisperEndpoint', 'whisperModel']) {

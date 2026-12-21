@@ -15,7 +15,7 @@ test('a single audio pass ends at the earlier of video end and one hour from the
   assert.equal(new Scan(timeline).end, 2200);
 });
 
-async function capture(whisperUseTimeline = false, loading, config = {}) {
+async function capture(whisperUseTimeline = false, loading, config = {}, timelineOnly = false) {
   let listener;
   const node = { connect() {}, disconnect() {}, gain: {} };
   const messages = [], jobs = [];
@@ -48,7 +48,7 @@ async function capture(whisperUseTimeline = false, loading, config = {}) {
   });
   const send = (action, payload = {}) => new Promise(resolve =>
     listener({ target: 'offscreen', action, ...payload }, {}, resolve));
-  const res = await send('OFFSCREEN_START_CAPTURE', { config: { whisperPreset: 'browser', whisperDirection: 'ja-vi', whisperUseTimeline, ...config } });
+  const res = await send('OFFSCREEN_START_CAPTURE', { timelineOnly, config: { whisperPreset: 'browser', whisperDirection: 'ja-vi', whisperUseTimeline, ...config } });
   assert.equal(res.success, true);
   function audio(ms, amplitude) {
     const frame = new Float32Array(160).fill(amplitude);
@@ -56,7 +56,7 @@ async function capture(whisperUseTimeline = false, loading, config = {}) {
       node.onaudioprocess({ inputBuffer: { getChannelData: () => frame } });
     }
   }
-  return { audio, jobs, send, advance(ms) { clock += ms; },
+  return { audio, jobs, send, attached: () => Boolean(node.onaudioprocess), advance(ms) { clock += ms; },
     warmups: () => warmups, loads: () => loads, expire: () => startTimer?.(),
     results: () => messages.filter(m => m.action === 'OFFSCREEN_TRANSCRIPTION_RESULT') };
 }
@@ -291,4 +291,43 @@ test('read-ahead keeps quiet consonants across packets without moving the cue to
   assert.equal(requests[0].readInt16LE((4480 - 640) * 2), 164);
   assert.equal(scan.rows[0].start, 1);
   assert.ok(Math.abs(scan.rows[0].end - 1.86) < 0.00001);
+});
+
+test('automatic timeline cannot attach tab audio or start live recognition on loss of packets', async () => {
+  const buffered = await capture(true, undefined, {}, true);
+  assert.equal(buffered.attached(), false);
+  await buffered.send('OFFSCREEN_TIMELINE', { active:true });
+  await buffered.send('OFFSCREEN_TIMELINE', { active:false });
+  buffered.expire();
+  assert.equal(buffered.loads(), 0);
+  await buffered.send('OFFSCREEN_TIMELINE', { active:true, scanning:true });
+  await buffered.send('OFFSCREEN_TIMELINE', { active:false });
+  assert.equal(buffered.loads(), 1);
+  assert.equal(buffered.attached(), false);
+  assert.equal((await capture()).attached(), true);
+});
+
+test('multiple CTC sentences share the input clock, including context before speech', async () => {
+  const Scan = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../content/audio_scan.js'), 'utf8') +
+    '\nAudioTranscriptScan', {
+      AbortController, btoa, ZynoAudioUtils, location: { hostname:'www.youtube.com' },
+      chrome: { runtime: { async sendMessage() {
+        return { text:'え？元気ですか？元気です。', language:'ja', boundaries:[
+          { index:2, seconds:0.48 }, { index:8, seconds:1.86 }
+        ] };
+      } } }
+    });
+  const scan = new Scan({
+    video:{ currentTime:0, duration:60, paused:false },
+    overlay:{ config:{ whisperBrowserModel:'sense-ja' }, syncControlsUI() {} },
+    direction:'ja-vi', tick() {}
+  });
+  scan.automatic = true;
+  const pcm = new Float32Array(64000);
+  pcm.fill(0.1, 16000, 57600);
+  await scan.consume({ getChannelData:() => pcm, numberOfChannels:1 }, 0);
+  assert.deepEqual(Array.from(scan.rows, r => r.text), ['え？元気ですか？', '元気です。']);
+  assert.equal(scan.rows[0].start, 1);
+  assert.equal(scan.rows[0].end, scan.rows[1].start);
+  assert.ok(Math.abs(scan.rows[1].start - (1 - 0.28 + 1.86)) < 0.001);
 });

@@ -117,6 +117,7 @@
         whisperBrowserDevice: 'auto',
         whisperBrowserTranslation: 'local',
         whisperUseTimeline: true,
+        whisperAutoYouTube: true,
         whisperPreloadTranslation: false,
         whisperEndpoint: CONFIG.DEFAULT_WHISPER_ENDPOINT,
         whisperModel: CONFIG.DEFAULT_WHISPER_MODEL,
@@ -136,7 +137,26 @@
         decks: [...CONFIG.DEFAULT_DECKS]
     };
 
+    // Automatic sessions must never send a video's audio or text to a remote service.
+    function autoYouTubeEnabled(settings = {}) {
+        return settings.enabled !== false && settings.whisperUseTimeline !== false &&
+            settings.whisperAutoYouTube !== false && (settings.whisperPreset || 'browser') === 'browser' &&
+            ['local', 'phrases'].includes(settings.whisperBrowserTranslation || 'local');
+    }
+
+    function youtubeWatchId(url) {
+        try {
+            const page = new URL(url);
+            if (page.protocol === 'https:' && /(^|\.)youtube\.com$/.test(page.hostname) && page.pathname === '/watch') {
+                return page.searchParams.get('v') || '';
+            }
+        } catch (_) {}
+        return '';
+    }
+
     return {
+        autoYouTubeEnabled,
+        youtubeWatchId,
         OFFICIAL_DOMAINS,
         isOfficialDomain,
         STORAGE_KEYS,

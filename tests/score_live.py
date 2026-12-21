@@ -32,13 +32,18 @@ def timings(label, measurements):
 
 
 def score(report, transcripts):
-    rows = report["rows"]
+    autoplay = "lines" in report
+    rows = report["lines"] if autoplay else report["rows"]
     print("Segments", len(rows), "with translation", sum(bool(r.get("translation")) for r in rows))
     if transcripts:
         ref = normalize("".join(Path(f).read_text(encoding="utf-8-sig") for f in transcripts))
-        hyp = normalize("".join(row["text"] for row in rows))
+        key = "original" if autoplay else "text"
+        hyp = normalize("".join(row[key] for row in rows))
         edits = distance(ref, hyp)
         print("Character error rate", edits, "/", len(ref), f"= {edits / len(ref):.1%}")
+    if autoplay:
+        print("Playback ended", report["ended"], "player changes", report["events"], "tab captures", report["captures"])
+        return
     timings("Recognition (ms)", (int(re.search(r" (\d+) ms", r["status"])[1]) for r in rows))
     timings("From VAD to current line (ms)", (int(re.search(r"cuối đoạn (\d+) ms", r["status"])[1]) for r in rows))
     if len(rows) == len(report["ends"]):

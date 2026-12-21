@@ -65,6 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const browserModel = document.getElementById('whisper-browser-model');
   const browserDevice = document.getElementById('whisper-browser-device');
   const browserTranslation = document.getElementById('whisper-browser-translation');
+  const optAutoYouTube = document.getElementById('opt-auto-youtube');
   const optWhisperTimeline = document.getElementById('opt-whisper-timeline');
   const optPreloadTranslation = document.getElementById('opt-whisper-preload');
   const packButton = document.getElementById('btn-whisper-pack');
@@ -231,6 +232,7 @@ document.addEventListener('DOMContentLoaded', () => {
     whisperBrowserDevice: 'auto',
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
+    whisperAutoYouTube: true,
     whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
@@ -364,6 +366,7 @@ document.addEventListener('DOMContentLoaded', () => {
     browserDevice.value = currentSettings.whisperBrowserDevice;
     browserTranslation.value = currentSettings.whisperBrowserTranslation;
     optPreloadTranslation.checked = currentSettings.whisperPreloadTranslation === true;
+    optAutoYouTube.checked = currentSettings.whisperAutoYouTube !== false;
     optWhisperTimeline.checked = currentSettings.whisperUseTimeline !== false;
     if (whisperEndpointInput) whisperEndpointInput.value = currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions';
     if (whisperModelInput) whisperModelInput.value = currentSettings.whisperModel !== undefined ? currentSettings.whisperModel : 'Systran/faster-whisper-small';
@@ -533,7 +536,7 @@ document.addEventListener('DOMContentLoaded', () => {
       whisperStatusBadge.textContent = isLiveCaptionActive
         ? (state.paused ? 'Đã tạm dừng' : state.translationStatus ||
           (state.scanning ? 'Đang quét âm thanh' : state.prepared ? 'Đang dùng bản quét'
-            : state.timeline ? 'Đọc trước · 15 giây' : state.modelStatus || 'Đang nghe')) : 'Chưa bật';
+            : state.timeline ? 'Đọc trước · 15 giây' : state.timelineOnly ? 'Chờ dữ liệu video' : state.modelStatus || 'Đang nghe')) : 'Chưa bật';
       whisperStatusBadge.style.color = isLiveCaptionActive ? '#38bdf8' : '';
     }
   }
@@ -807,6 +810,7 @@ document.addEventListener('DOMContentLoaded', () => {
       whisperBrowserDevice: browserDevice.value,
       whisperBrowserTranslation: browserTranslation.value,
       whisperUseTimeline: optWhisperTimeline.checked,
+      whisperAutoYouTube: optAutoYouTube.checked,
       whisperPreloadTranslation: optPreloadTranslation.checked,
       whisperEndpoint: whisperEndpointInput ? whisperEndpointInput.value.trim() : (currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions'),
       whisperModel: whisperModelInput ? whisperModelInput.value.trim() : (currentSettings.whisperModel || ''),
@@ -871,7 +875,7 @@ document.addEventListener('DOMContentLoaded', () => {
     optReading, optKatakana, optRomaji, optHanviet, optMeaning, optKanjiBreakdown, optOnKunRule,
     optPitchAccent, optVisualHighlight, optSelectionTranslate, optOnlineFallback, optAutoAudio,
     optSubtitleHover, optAutoPauseHover, optAnkiEnabled,
-    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline, optPreloadTranslation,
+    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline, optAutoYouTube, optPreloadTranslation,
     optShowAnkiBtn, optShowCopyBtn, optShowLookupBtn, optShowPinBtn
   ].forEach(cb => {
     if (cb) cb.addEventListener('change', saveSettings);
@@ -940,9 +944,10 @@ document.addEventListener('DOMContentLoaded', () => {
           btnToggleLiveCaption.disabled = false;
           if (res && res.success) {
             updateLiveCaptionButtonUI(res.state);
-            showToastNotification('🎙️ Đã bật phụ đề âm thanh Whisper!');
+            showToastNotification(res.state?.timelineOnly ? 'Đã bật phụ đề từ dữ liệu video.' : '🎙️ Đã bật phụ đề âm thanh Whisper!');
           } else {
             const err = (res && res.error) || 'Không thể bắt đầu thu âm tab này.';
+            updateLiveCaptionButtonUI({ active: false, lastError: err });
             showToastNotification(`⚠️ ${err}`);
           }
         });

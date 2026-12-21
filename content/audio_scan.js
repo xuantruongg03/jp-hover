@@ -24,11 +24,15 @@ class AudioTranscriptScan {
   }
 
   packet(at) {
+    return AudioTranscriptScan.packet(this.video, at);
+  }
+
+  static packet(video, at) {
     let packet;
     const receive = event => { packet = event.detail; };
-    this.video.addEventListener('zyno:audio-packet', receive);
-    this.video.dispatchEvent(new CustomEvent('zyno:read-audio', { detail: at }));
-    this.video.removeEventListener('zyno:audio-packet', receive);
+    video.addEventListener('zyno:audio-packet', receive);
+    video.dispatchEvent(new CustomEvent('zyno:read-audio', { detail: at }));
+    video.removeEventListener('zyno:audio-packet', receive);
     if (Number.isFinite(packet?.start) && packet.start >= 0 &&
         packet.header instanceof ArrayBuffer && packet.header.byteLength <= 16384 &&
         packet.bytes instanceof ArrayBuffer && packet.bytes.byteLength <= 512 * 1024) return packet;
@@ -140,7 +144,12 @@ class AudioTranscriptScan {
       this.frames.push(frame);
       this.samples += frame.length;
       this.quiet = rms >= release ? 0 : this.quiet + frame.length;
-      if (this.quiet >= 5600 || this.samples >= 64000) await this.flush();
+      // Buffered conversation has enough context to keep short hesitations
+      // together, then cut at a breath instead of in the middle of a word.
+      const dialogue = this.automatic && this.sense;
+      const speech = this.samples - this.quiet;
+      const silence = !dialogue ? 5600 : speech < 22400 ? 8960 : speech < 32000 ? 5600 : 2560;
+      if (this.quiet >= silence || this.samples >= (dialogue ? 88000 : 64000)) await this.flush();
     }
   }
 
@@ -164,15 +173,26 @@ class AudioTranscriptScan {
     do {
       if (!this.video.paused && this.video.currentTime > end + 0.2) return;
       result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm });
-      if (result?.retry) await this.wait(150);
+      if (result?.retry) await this.wait(80);
       if (this.done) return;
     } while (result?.retry);
     if (!result || result.cancelled || result.error) throw new Error(result?.error || 'Phiên nhận diện đã dừng.');
     if (!result.text) return;
     const language = this.timeline.direction === 'auto'
       ? (/^(vi|vietnamese)$/i.test(result.language) ? 'vi' : 'ja') : this.timeline.direction.split('-')[0];
-    const row = { start, end, text: result.text.trim(), language };
-    this.rows.push(row);
+    const inputStart = this.cursor - samples.length / 16000;
+    let from = start, index = 0;
+    for (const point of result.boundaries || []) {
+      const at = inputStart + point.seconds;
+      // Keep brief interjections with their next sentence. A cue needs
+      // enough screen time to read, even in rapid conversation.
+      if (at - from < 0.75 || end - at < 0.65) continue;
+      const text = result.text.slice(index, point.index).trim();
+      if (text) this.rows.push({ start: from, end: at, text, language });
+      index = point.index;
+      from = at;
+    }
+    this.rows.push({ start: from, end, text: result.text.slice(index).trim(), language });
     this.timeline.tick();
     this.timeline.overlay.syncControlsUI();
     // CaptionTimeline translates independently in playback order. A cold

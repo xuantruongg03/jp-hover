@@ -129,7 +129,8 @@ class CaptionTimeline {
     if (!this.video) {
       this.video = video;
       this.key = key;
-      if (this.session !== session) {
+      if (this.session !== session || this.lastSource !== video.currentSrc) {
+        this.lastSource = video.currentSrc;
         this.manualStop = null;
         this.retryAfter = 0;
       }
@@ -165,6 +166,11 @@ class CaptionTimeline {
     const packet = scan.packet(video.currentTime);
     if (packet && packet.start <= video.currentTime + 0.05 && video.currentTime - packet.start < 11) {
       scan.automatic = true;
+      // A cold extension may be ready a fraction of a second after playback.
+      // Include the opening syllables without seeking the visible player.
+      if (this.overlay.timelineOnly && video.currentTime < 1.5) {
+        scan.start = scan.cursor = Math.max(packet.start, 0);
+      }
       this.startScan(scan);
     }
   }
