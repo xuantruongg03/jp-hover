@@ -5,9 +5,19 @@ const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const [modelDir, audio] = process.argv.slice(2);
+const [modelDir, audio, ...following] = process.argv.slice(2);
 const online = audio?.startsWith('https://www.youtube.com/watch?');
-const url = online ? audio : 'https://www.youtube.com/watch?v=localSpeech';
+if (following.length && (online || following.some(file => /^https?:/u.test(file)))) {
+  throw new Error('Run each public URL separately, without local media fixtures.');
+}
+
+// With a reference onset, dropping the first cue must never pass as a
+// fast translation of "the first observed line". Supply one time per file.
+const onsets = process.env.FIRST_ONSETS_MS?.split(',').map(Number);
+if (onsets) {
+  assert.equal(onsets.length, following.length + 1);
+  assert.ok(onsets.every(n => Number.isFinite(n) && n >= 0));
+}
 
 async function main() {
   const ctx = await chromium.launchPersistentContext('', {
@@ -15,10 +25,11 @@ async function main() {
     headless: true, ignoreDefaultArgs: ['--disable-extensions', '--mute-audio'],
     args: ['--enable-unsafe-extension-debugging', '--autoplay-policy=no-user-gesture-required']
   });
+  let page, sw, prepared, standbyMs = 0;
   try {
     const cdp = await ctx.browser().newBrowserCDPSession();
     const { id } = await cdp.send('Extensions.loadUnpacked', { path: process.cwd() });
-    const sw = ctx.serviceWorkers().find(w => w.url().includes(id)) || await ctx.waitForEvent('serviceworker');
+    sw = ctx.serviceWorkers().find(w => w.url().includes(id)) || await ctx.waitForEvent('serviceworker');
     const setup = await ctx.newPage();
     await setup.goto('chrome-extension://' + id + '/popup/models.html#sense-ja');
     await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Chưa lưu'));
@@ -29,17 +40,29 @@ async function main() {
       const { jpSettings } = await chrome.storage.local.get('jpSettings');
       await chrome.storage.local.set({ jpSettings: { ...jpSettings, whisperBrowserModel: 'sense-ja',
         whisperStandby: standby, whisperShowFurigana: false, whisperBrowserTranslation: 'local', whisperDirection: 'ja-vi' } });
-    }, Boolean(process.env.STANDBY_MS));
+    }, Boolean(process.env.STANDBY_MS || process.env.WAIT_READY));
     await setup.close();
-    if (process.env.STANDBY_MS) {
-      await new Promise(resolve => setTimeout(resolve, Number(process.env.STANDBY_MS)));
+    if (process.env.STANDBY_MS || process.env.WAIT_READY) {
+      // A separate readiness benchmark. Never wait after opening the video.
+      const started = Date.now();
+      if (process.env.STANDBY_MS) await new Promise(resolve => setTimeout(resolve, Number(process.env.STANDBY_MS)));
+      do {
+        prepared = await sw.evaluate(() => chrome.runtime.sendMessage({
+          target: 'offscreen', action: 'OFFSCREEN_STANDBY_STATUS'
+        }).catch(() => null));
+        if (!process.env.WAIT_READY || (prepared?.speech && prepared.translation)) break;
+        if (Date.now() - started > 60000) throw Error('Timed out preparing browser models');
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (true);
+      standbyMs = Date.now() - started;
+      console.log('Preload before navigation (ms)', standbyMs, prepared);
       const before = await sw.evaluate(async () => ({
         loaded: (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length,
         captures: (await chrome.tabCapture.getCapturedTabs()).length, active: liveCaptionState.active
       }));
       assert.deepEqual(before, { loaded: 1, captures: 0, active: false });
     }
-    const page = await ctx.newPage();
+    page = await ctx.newPage();
     page.on('pageerror', err => console.error(err.message));
     if (!online && process.env.BROWSE_MS) {
       const home = 'https://www.youtube.com/';
@@ -47,13 +70,29 @@ async function main() {
       await page.goto(home);
       await page.waitForTimeout(Number(process.env.BROWSE_MS));
     }
+    await checkVideo(audio, 0);
+    for (const [index, next] of following.entries()) {
+      const before = await sw.evaluate(async () => (await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT']
+      }))[0]?.documentId);
+      assert.ok(before);
+      await checkVideo(next, index + 1);
+      const after = await sw.evaluate(async () => (await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT']
+      }))[0]?.documentId);
+      assert.equal(after, before, 'Changing videos reloaded the offscreen document');
+    }
+  } finally { await ctx.close(); }
+
+  async function checkVideo(audio, index) {
+    const url = online ? audio : 'https://www.youtube.com/watch?v=localSpeech' + (index || '');
     let failedTrackRequests = 0;
     if (!online) {
       const missing = process.env.BROKEN_TRACK === '1';
       const tracks = missing ? `<script>window.ytInitialPlayerResponse = {
-        videoDetails: { videoId: 'localSpeech' },
+        videoDetails: { videoId: 'localSpeech${index || ''}' },
         captions: { playerCaptionsTracklistRenderer: { captionTracks: [{
-          languageCode: 'ja', baseUrl: 'https://www.youtube.com/api/timedtext?v=localSpeech&lang=ja'
+          languageCode: 'ja', baseUrl: 'https://www.youtube.com/api/timedtext?v=localSpeech${index || ''}&lang=ja'
         }] } }
       };</script>` : '';
       if (missing) await page.route('https://www.youtube.com/api/timedtext*', route => {
@@ -124,7 +163,8 @@ async function main() {
         await play;
       }
       const openedAt = video.currentTime;
-      await Promise.race([new Promise(r => video.addEventListener('ended', r)), new Promise(r => setTimeout(r, 35000))]);
+      const timeout = encoded && Number.isFinite(video.duration) ? Math.max(35000, 10000 + video.duration * 1000) : 35000;
+      await Promise.race([new Promise(r => video.addEventListener('ended', r)), new Promise(r => setTimeout(r, timeout))]);
       return { startedAt, openedAt, time: video.currentTime, ended: video.ended, lines, events, shortGaps,
         status: document.querySelector('#jp-live-caption-root')?.shadowRoot.querySelector('#jp-lc-status-text')?.textContent };
     }, {
@@ -141,12 +181,16 @@ async function main() {
       captures: (await chrome.tabCapture.getCapturedTabs()).length
     }));
     const first = result.lines[0];
-    const firstLagMs = Number.isFinite(first?.translatedAt) && Number.isFinite(first.start)
-      ? Math.round((first.translatedAt - first.start) * 1000) : null;
-    const report = JSON.stringify({ ...result, ...state, firstLagMs,
-      standbyMs: Number(process.env.STANDBY_MS || 0), browseMs: Number(process.env.BROWSE_MS || 0)
+    const onsetMs = onsets?.[index] ?? first?.start * 1000;
+    const firstLagMs = Number.isFinite(first?.translatedAt) && Number.isFinite(onsetMs)
+      ? Math.round(first.translatedAt * 1000 - onsetMs) : null;
+    const report = JSON.stringify({ ...result, ...state, firstLagMs, referenceOnsetMs: onsets?.[index],
+      standbyMs: index ? 0 : standbyMs, prepared: index ? undefined : prepared, browseMs: index ? 0 : Number(process.env.BROWSE_MS || 0)
     }, null, 2);
-    if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, report + '\n');
+    if (process.env.REPORT) {
+      const file = index ? process.env.REPORT + '.' + index + '.json' : process.env.REPORT;
+      fs.writeFileSync(file, report + '\n');
+    }
     console.log(report);
     assert.equal(state.captures, 0);
     assert.ok(state.active && state.timelineOnly && result.lines.length);
@@ -161,6 +205,7 @@ async function main() {
       const expected = JSON.parse(fs.readFileSync(process.env.REFERENCES, 'utf8'));
       assert.deepEqual(result.lines.map(line => [line.original.replace(/[。？]$/u, ''), line.translation]), expected);
     }
+    if (onsets) assert.ok(Math.abs(first.start * 1000 - onsetMs) < 500, 'Opening cue missing or misaligned');
     if (process.env.MAX_FIRST_LAG_MS) {
       assert.ok(firstLagMs !== null && firstLagMs >= 0 && firstLagMs < Number(process.env.MAX_FIRST_LAG_MS)
         && first.translatedAt < first.end, 'Missed first translation deadline');
@@ -171,6 +216,6 @@ async function main() {
       assert.ok(line.translatedAt >= line.start && line.translatedAt < line.end && 1000 * (line.translatedAt - line.start) < Number(process.env.MAX_LAG_MS),
         'Translation missed cue deadline: ' + line.original);
     }
-  } finally { await ctx.close(); }
+  }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

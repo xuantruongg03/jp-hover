@@ -381,13 +381,19 @@
     // No Hub downloads on the home page. Reuse the same worker on /watch.
     if (prepareTranslation) {
       import('./local_models.js').then(async ({ installed }) => {
-        if (await installed('m2m100') && standby === instance) await instance.prepareTranslation(config.whisperDirection, true);
+        const localModel = await installed('m2m100');
+        if (standby === instance) await instance.prepareTranslation(config.whisperDirection, true, localModel);
       }).catch(() => {}); // Active sessions still initialize on demand.
     }
     // Only SenseVoice is guaranteed to be import-only. Never initiate a
     // Whisper download for someone browsing the YouTube home page.
     if (config.whisperBrowserModel === 'sense-ja') {
-      instance.startup = instance.load();
+      instance.startup = instance.load().then(async () => {
+        // Avoid competing with real speech when the player has already
+        // claimed this worker. A new owner waits for any in-flight prime.
+        if (extended && standby === instance) await instance.primeSenseVoice?.();
+        instance.speechReady = true;
+      });
       instance.startup.catch(() => {
         if (standby === instance) {
           standby = null;
@@ -543,6 +549,23 @@
     }
   }
 
+  // Preserve only an idle, already-loaded SenseVoice worker across
+  // automatic navigations. Never transfer queued audio or pending requests.
+  function retainIdleEngine() {
+    if (!bufferedOnly || !isCapturing || !browserReady || !browserCaption ||
+        activeConfig.whisperBrowserModel !== 'sense-ja' || activeConfig.whisperPreset !== 'browser' ||
+        isProcessingQueue || pendingQueue.length || browserCaption.pendingTranslations || browserCaption.currentLine ||
+        browserCaption.waitingLine || browserCaption.translationFailed) return false;
+    releaseStandby();
+    standby = browserCaption;
+    browserCaption = null;
+    standby.preparationKey = preparationKey(activeConfig);
+    standby.speechReady = true;
+    standby.startup = Promise.resolve();
+    standbyTimer = setTimeout(releaseStandby, 600000);
+    return true;
+  }
+
   async function stopCapture() {
     isCapturing = false;
     clearInterval(heartbeat);
@@ -619,6 +642,12 @@
       return false;
     }
 
+    if (msg.action === 'OFFSCREEN_STANDBY_STATUS') {
+      sendResponse({ preparing: Boolean(standby), speech: standby?.speechReady === true,
+        translation: standby?.translationReady === true });
+      return false;
+    }
+
     if (msg.action === 'OFFSCREEN_RELEASE_STANDBY') {
       releaseStandby();
       sendResponse({ success: true });
@@ -655,13 +684,26 @@
           action: 'OFFSCREEN_TRANSLATION_PARTIAL', id: msg.live.id, session: msg.live.session, text
         }).catch(() => {});
       } : undefined;
-      browserCaption.translate(msg.text, msg.sourceLang, msg.targetLang, onPartial, msg.phrasesOnly)
-        .then(sendResponse, error => sendResponse({ error: error.message }));
+      // Native Chrome translations have no M2M worker queue. Track them as
+      // well, and discard completions that belong to the previous video.
+      const instance = browserCaption;
+      instance.pendingTranslations = (instance.pendingTranslations || 0) + 1;
+      const finish = result => {
+        instance.pendingTranslations--;
+        // Finishing a scan changes the live-audio generation, but the
+        // pending subtitle still belongs to this video's prepared timeline.
+        const current = instance === browserCaption && (!msg.live || generation === captureGeneration);
+        sendResponse(current ? result : { skipped: true });
+      };
+      instance.translate(msg.text, msg.sourceLang, msg.targetLang, onPartial, msg.phrasesOnly)
+        .then(finish, error => finish({ error: error.message }));
       return true;
     }
 
     if (msg.action === 'OFFSCREEN_STOP_CAPTURE') {
-      stopCapture().then(() => sendResponse({ success: true }));
+      const retained = msg.keepWarm === true && retainIdleEngine();
+      if (!retained) releaseStandby();
+      stopCapture().then(() => sendResponse({ success: true, retained }));
       return true;
     }
 

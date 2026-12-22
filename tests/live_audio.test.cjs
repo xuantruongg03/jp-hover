@@ -40,6 +40,7 @@ async function capture(whisperUseTimeline = false, loading, config = {}, timelin
     resetTranslation() {}
     prepareTranslation() { warmups++; }
     transcribe(pcm) { return new Promise(resolve => jobs.push({ pcm, resolve })); }
+    translate(text) { return new Promise(resolve => jobs.push({ text, resolve })); }
     close() {}
   }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../offscreen/offscreen.js'), 'utf8'), {
@@ -446,4 +447,71 @@ test('standby reuses only a matching model and releases idle workers when disabl
     assert.equal(loads(), mode === 'ready' ? 1 : 2, mode);
     assert.equal(attached(), false);
   }
+});
+
+test('only an opted-in idle buffered Japanese engine survives a change of video', async () => {
+  const config = { whisperPreset: 'browser', whisperBrowserModel: 'sense-ja',
+    whisperDirection: 'ja-vi', whisperUseTimeline: true, whisperBrowserTranslation: 'phrases' };
+  for (const mode of ['reuse', 'explicit stop', 'live', 'busy', 'translating', 'expire', 'disabled']) {
+    const { send, loads, jobs, expire } = await capture(true, undefined, config, mode !== 'live');
+    await send('OFFSCREEN_TIMELINE', { active: true, scanning: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(loads(), 1);
+    let pending;
+    if (mode === 'translating') pending = send('OFFSCREEN_TRANSLATE', { text: '日本語' });
+    if (mode === 'busy') pending = send('OFFSCREEN_SCAN_PART', { pcm: 'AAE=' });
+    const result = await send('OFFSCREEN_STOP_CAPTURE', { keepWarm: mode !== 'explicit stop' });
+    assert.equal(result.retained, ['reuse', 'expire', 'disabled'].includes(mode), mode);
+    if (mode === 'translating') {
+      jobs[0].resolve({ translatedText: 'Tiếng Nhật' });
+      assert.equal((await pending).skipped, true);
+    }
+    if (mode === 'busy') {
+      jobs[0].resolve({ text: '別の動画' });
+      assert.equal((await pending).cancelled, true);
+    }
+    if (mode === 'expire') expire();
+    if (mode === 'disabled') await send('OFFSCREEN_RELEASE_STANDBY');
+    await send('OFFSCREEN_START_CAPTURE', { config, timelineOnly: true });
+    await send('OFFSCREEN_TIMELINE', { active: true, scanning: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(loads(), mode === 'reuse' ? 1 : 2, mode);
+  }
+});
+
+test('read-ahead finds pauses in room noise without cutting quiet speech of constant volume', async () => {
+  const Scan = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../content/audio_scan.js'), 'utf8') +
+    '\nAudioTranscriptScan', { AbortController, ZynoAudioUtils, location: { hostname: 'www.youtube.com' } });
+  const scan = new Scan({
+    video: { currentTime: 0, duration: 60, paused: false },
+    overlay: { config: { whisperBrowserModel: 'sense-ja' }, syncControlsUI() {} },
+    direction: 'ja-vi', tick() {}
+  });
+  scan.automatic = true;
+  scan.recognize = async () => ({ text: '日本語です。' });
+  const play = async (seconds, level) => {
+    const pcm = new Float32Array(16000 * seconds).fill(level);
+    await scan.consume({ getChannelData: () => pcm, numberOfChannels: 1 }, scan.cursor);
+  };
+  await play(0.4, 0.007);
+  await play(1.8, 0.18);
+  await play(0.6, 0.007);
+  assert.equal(scan.rows.length, 1);
+  await play(2, 0.024);
+  assert.equal(scan.rows.length, 1);
+  await play(0.6, 0.007);
+  assert.equal(scan.rows.length, 2);
+  assert.ok(scan.rows[0].end < scan.rows[1].start);
+});
+
+test('finishing a scan preserves the pending subtitle while invalidating a stale live request', async () => {
+  const { send, jobs } = await capture(true, undefined, { whisperBrowserModel: 'sense-ja' }, true);
+  await send('OFFSCREEN_TIMELINE', { active: true, scanning: true });
+  const line = send('OFFSCREEN_TRANSLATE', { text: '次の駅' });
+  const live = send('OFFSCREEN_TRANSLATE', { text: '古い', live: { id: 1 } });
+  await send('OFFSCREEN_TIMELINE', { active: true, scanning: false });
+  jobs[0].resolve({ translatedText: 'Ga tiếp theo' });
+  jobs[1].resolve({ translatedText: 'Cũ' });
+  assert.equal((await line).translatedText, 'Ga tiếp theo');
+  assert.equal((await live).skipped, true);
 });

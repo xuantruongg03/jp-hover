@@ -62,6 +62,12 @@ class BrowserCaption {
     await this.startWorker();
   }
 
+  // Exercise the actual inference kernels before the first page arrives.
+  // This is local silence and its output is deliberately discarded.
+  async primeSenseVoice() {
+    if (this.sense && !this.closed) await this.transcribe(new Float32Array(3200), 'ja');
+  }
+
   async transcribe(pcm, language) {
     if (this.closed) throw new DOMException('Đã dừng', 'AbortError');
     try {
@@ -114,11 +120,14 @@ class BrowserCaption {
     }
   }
 
-  async prepareTranslation(direction, prime = false) {
+  async prepareTranslation(direction, prime = false, allowModel = true) {
     const [source, target] = direction === 'vi-ja' ? ['vi', 'ja'] : ['ja', 'vi'];
     const version = this.translationVersion;
-    if (await this.chromeSession(source, target)) return;
-    if (this.closed || version !== this.translationVersion || this.translationWorker ||
+    if (await this.chromeSession(source, target)) {
+      if (!this.closed && version === this.translationVersion) this.translationReady = true;
+      return;
+    }
+    if (!allowModel || this.closed || version !== this.translationVersion || this.translationWorker ||
         this.translationFailed || this.waitingLine) return;
     this.waitingLine = { text: '', direction, prime, resolve() {} };
     this.processTranslation();
@@ -199,6 +208,7 @@ class BrowserCaption {
           }
           if (data.error) return this.resetTranslation(data.error);
           clearTimeout(this.translationTimeout);
+          if (data.ready || data.translatedText) this.translationReady = true;
           this.retried = false;
           this.onTranslationStatus('');
           this.currentLine.resolve(data);
@@ -225,6 +235,7 @@ class BrowserCaption {
   }
 
   resetTranslation(error = '') {
+    this.translationReady = false;
     this.translationVersion++;
     this.translationFailed = error;
     // Retry transient failures once on a later utterance. Never upload

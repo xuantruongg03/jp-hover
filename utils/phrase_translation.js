@@ -25,6 +25,11 @@
   const objects = new Map(Object.entries({
     何: 'gì', なに: 'gì', これ: 'cái này', それ: 'cái đó', あれ: 'cái kia',
     水: 'nước', お水: 'nước', お茶: 'trà', コーヒー: 'cà phê', 牛乳: 'sữa', パン: 'bánh mì',
+    朝御飯: 'bữa sáng', 昼御飯: 'bữa trưa', 晩御飯: 'bữa tối',
+    机: 'bàn học', テーブル: 'bàn', ベッド: 'giường', 戸: 'cửa', ドア: 'cửa',
+    シャツ: 'áo sơ mi', 上着: 'áo khoác ngoài', 靴下: 'tất', 靴: 'giày', コート: 'áo khoác',
+    夏休み: 'kỳ nghỉ hè', 冬休み: 'kỳ nghỉ đông', 春休み: 'kỳ nghỉ xuân',
+    誕生日: 'sinh nhật', 会議: 'cuộc họp', テスト: 'bài kiểm tra', 試験: 'kỳ thi',
     朝ごはん: 'bữa sáng', 昼ごはん: 'bữa trưa', 晩ごはん: 'bữa tối', 朝食: 'bữa sáng', 昼食: 'bữa trưa', 夕食: 'bữa tối',
     朝ご飯: 'bữa sáng', 昼ご飯: 'bữa trưa', 晩ご飯: 'bữa tối', ご飯: 'cơm', ごはん: 'cơm',
     卵: 'trứng', 玉子: 'trứng', 豆腐: 'đậu phụ', 卵豆腐: 'trứng hấp kiểu Nhật', 玉子豆腐: 'trứng hấp kiểu Nhật',
@@ -41,6 +46,7 @@
     イベント: 'sự kiện', 思い出: 'kỷ niệm', 経験: 'trải nghiệm', 料理: 'món ăn'
   }));
   const adjectives = new Map(Object.entries({
+    大き: 'to', 小さ: 'nhỏ', 新し: 'mới', 古: 'cũ', 悪: 'tệ', 速: 'nhanh', 遅: 'chậm',
     楽し: 'vui', 面白: 'thú vị', おもしろ: 'thú vị', 美味し: 'ngon', おいし: 'ngon',
     嬉し: 'vui mừng', 忙し: 'bận', 難し: 'khó', 優し: 'dịu dàng', 暑: 'nóng', 寒: 'lạnh',
     安: 'rẻ', かわい: 'dễ thương', 美し: 'đẹp', すご: 'tuyệt', 怖: 'đáng sợ', 悲し: 'buồn'
@@ -64,6 +70,7 @@
     いくらですか: 'Bao nhiêu tiền?', これはいくらですか: 'Cái này bao nhiêu tiền?',
     どうぞ: 'Xin mời.', じゃあ: 'Vậy thì…', また明日: 'Hẹn mai gặp lại.',
     もう一度言ってください: 'Xin hãy nói lại một lần nữa.', ゆっくり話してください: 'Xin hãy nói chậm lại.',
+    いいですね: 'Hay quá nhỉ.', そうですね: 'Đúng vậy.', お願いします: 'Nhờ bạn nhé.',
     いい天気ですね: 'Thời tiết đẹp nhỉ.', いい天気です: 'Thời tiết đẹp.'
   }));
 
@@ -192,7 +199,239 @@
     return '';
   }
 
+  // Keep the age and gender distinctions that a free translation can lose.
+  // Don't infer a possessor for unmarked family terms.
+  const people = new Map(Object.entries({
+    父: 'bố', お父さん: 'bố', 母: 'mẹ', お母さん: 'mẹ', 両親: 'bố mẹ',
+    兄: 'anh trai', お兄さん: 'anh trai', 姉: 'chị gái', お姉さん: 'chị gái',
+    弟: 'em trai', 弟さん: 'em trai', 妹: 'em gái', 妹さん: 'em gái', 兄弟: 'anh chị em',
+    祖父: 'ông', 祖母: 'bà', 夫: 'chồng', 妻: 'vợ', 息子: 'con trai', 娘: 'con gái',
+    子供: 'con', 子ども: 'con', 家族: 'gia đình', 友達: 'bạn', 友だち: 'bạn',
+    先生: 'giáo viên', 学生: 'học sinh', 留学生: 'du học sinh', 医者: 'bác sĩ', 会社員: 'nhân viên công ty'
+  }));
+  const owners = { 私: 'tôi', わたし: 'tôi', 僕: 'tôi', うち: 'tôi', あなた: 'bạn', 彼: 'anh ấy', 彼女: 'cô ấy' };
+  const demonstrative = { この: 'này', その: 'đó', あの: 'kia' };
+  function person(text) {
+    const marked = /^(この|その|あの)(男の人|女の人|人|方|子|先生|学生)$/u.exec(text);
+    if (marked) {
+      const noun = { 男の人: 'người đàn ông', 女の人: 'người phụ nữ', 人: 'người', 方: 'vị', 子: 'đứa trẻ' };
+      return (noun[marked[2]] || people.get(marked[2])) + ' ' + demonstrative[marked[1]];
+    }
+    const owned = /^(私|わたし|僕|うち|あなた|彼|彼女)の(.+)$/u.exec(text);
+    if (owned && people.has(owned[2])) return people.get(owned[2]) + ' của ' + owners[owned[1]];
+    return people.get(text);
+  }
+
+  function introductions(text, question) {
+    const existence = /^(.+?)(が|も)(います|いません|いる)(か)?$/u.exec(text);
+    if (existence) {
+      const names = existence[1].split(/と、?/u).map(person);
+      if (!names.length || names.length > 4 || !names.every(Boolean)) return '';
+      const also = existence[2] === 'も' ? 'cũng ' : '';
+      const ask = question || !!existence[4];
+      if (ask && existence[3] === 'いません') return '';
+      const last = names.pop();
+      const who = (names.length ? names.join(', ') + ' và ' : '') + last;
+      return sentence(also + (existence[3] === 'いません' ? 'không có ' : 'có ') + who + (ask ? ' không' : ''), ask);
+    }
+    const role = /^(?:(.+?)は)?(.+?)(です|ではありません|じゃありません|でした)(か|ね)?$/u.exec(text);
+    if (!role) return '';
+    const [, subject, value, verb, ending] = role;
+    const label = { これ: 'đây', それ: 'đó', あれ: 'kia', こちら: 'đây', そちら: 'đó', あちら: 'kia' };
+    const noun = subject && (person(subject) || owners[subject] || label[subject]);
+    if (subject && !noun) return '';
+    const who = /^(どなた|誰|だれ)$/u.test(value);
+    const target = who ? 'ai' : person(value);
+    if (!target) return '';
+    const negative = verb.endsWith('ません');
+    const ask = question || ending === 'か';
+    if ((negative && (ask || who)) || (who && ending === 'ね')) return '';
+    const copula = negative ? 'không phải là ' : verb === 'でした' ? 'đã là ' : '';
+    const start = noun ? noun + ' ' : '';
+    const part = copula || (noun ? 'là ' : '');
+    return sentence(start + part + target + (ending === 'ね' ? ' nhỉ' : ask && !who ? ' à' : ''), ask || who);
+  }
+
+  function reportedSpeech(text, question) {
+    const repeat = /^(もう一度|もう一回)(聞き|見|読み)(ますか|ましょうか|たいですか|たいです|ます)$/u.exec(text);
+    if (repeat) {
+      const verb = repeat[2] === '聞き' ? 'nghe' : verbs.get(repeat[2]);
+      if (repeat[3] === 'ましょうか') return 'Chúng ta ' + verb + ' lại một lần nữa nhé?';
+      const ask = question || repeat[3].endsWith('か');
+      return sentence((ask ? 'bạn ' : 'tôi ') + (repeat[3].startsWith('たい') ? 'muốn ' : '') +
+        verb + ' lại một lần nữa' + (ask ? ' không' : ''), ask);
+    }
+    const ask = /^(今|さっき|昨日)?、?何(?:を|て|と)?言いましたか$/u.exec(text);
+    if (ask) return sentence((!ask[1] ? '' : ask[1] === '昨日' ? 'hôm qua ' : 'vừa rồi ') + 'bạn nói gì', true);
+    const speaker = /^(.+?)が言いました(か)?$/u.exec(text);
+    if (!speaker) return '';
+    const who = /^(誰|だれ|どなた)$/u.test(speaker[1]);
+    const subject = who ? 'ai' : person(speaker[1]) || owners[speaker[1]];
+    if (!subject) return '';
+    const query = question || !!speaker[2];
+    return sentence(subject + ' đã nói vậy' + (query && !who ? ' à' : ''), query || who);
+  }
+
+  // A nominalized adjective (e.g. 赤いの) refers to a choice. Match the
+  // entire predicate and particle to keep contrast, negation and questions.
+  const properties = new Map([...adjectives, ['赤','đỏ'], ['青','xanh'], ['白','trắng'],
+    ['黒','đen'], ['高','đắt'], ['長','dài'], ['短','ngắn'], ['重','nặng'], ['軽','nhẹ']]);
+  function choices(text, question) {
+    const preference = /^(どれ|どちら|どっち|(.+?)いの)が(いい|良い)(です)?(か)?$/u.exec(text);
+    if (preference) {
+      if (!preference[2]) return 'Cái nào thì tốt hơn?';
+      if (properties.has(preference[2])) {
+        const ask = question || preference[5];
+        return sentence((ask ? 'bạn thích cái ' : 'tôi thích cái ') + properties.get(preference[2]) + (ask ? ' à' : ' hơn'), !!ask);
+      }
+    }
+    const match = /^(この|その|あの)?(.+?)いの(を|は|が|も)(.+)$/u.exec(text);
+    if (!match || !properties.has(match[2])) return '';
+    const [, which, stem, particle, predicate] = match;
+    const item = 'cái ' + properties.get(stem) + (which ? ' ' + demonstrative[which] : '');
+    const action = /^(見|買い|読み|食べ|飲み)(ます|ました|たいです)(か)?$/u.exec(predicate);
+    if (action && particle === 'を') {
+      const ask = question || action[3];
+      const verb = verbs.get(action[1]);
+      const tense = action[2] === 'たいです' ? 'muốn ' : action[2] === 'ました' && !ask ? 'đã ' : '';
+      const end = ask ? (action[2] === 'ました' ? ' chưa' : ' không') : '';
+      return sentence((ask ? 'bạn ' : '') + tense + verb + ' ' + item + end, !!ask);
+    }
+    if (particle === 'を') return '';
+    const also = particle === 'も' ? 'cũng ' : '';
+    const like = /^(好き|嫌い)(です)?(か)?$/u.exec(predicate);
+    if (like) {
+      const ask = question || like[3];
+      return sentence((ask ? 'bạn ' : 'tôi ') + also + (like[1] === '好き' ? 'thích ' : 'ghét ') +
+        item + (ask ? ' không' : ''), !!ask);
+    }
+    const adj = /^(.*?)(い|くない|くありません)(?:です)?(か|ね)?$/u.exec(predicate);
+    if (!adj || !properties.has(adj[1])) return '';
+    const ask = question || adj[3] === 'か';
+    return sentence(item + ' ' + also + (adj[2] === 'い' ? '' : 'không ') + properties.get(adj[1]) +
+      (ask ? ' à' : adj[3] === 'ね' ? ' nhỉ' : ''), !!ask);
+  }
+
+  // Only use a dictionary noun when it has a single short gloss and the
+  // complete predicate is covered. Unknown modifiers go to the full model.
+  function namedItem(text) {
+    const parts = /^(この|その|あの)?([ぁ-ヿ一-龯ー]{1,12})$/u.exec(text);
+    if (!parts) return '';
+    const [, which, key] = parts;
+    if (/^(何|なに|これ|それ|あれ|ここ|そこ|あそこ|どこ|何処)$/u.test(key)) return '';
+    const dictionary = typeof JP_DICTIONARY !== 'undefined' ? JP_DICTIONARY : globalThis.JP_DICTIONARY_EXPANDED;
+    const entry = dictionary?.[key];
+    const meaning = entry?.pos === 'n' && entry.m?.replace(/ \([^()]*\)$/u, '');
+    const gloss = meaning && /^[\p{L} ]{1,30}$/u.test(meaning)
+      ? meaning[0].toLowerCase() + meaning.slice(1) : '';
+    const noun = objects.get(key) || places.get(key) || experiences.get(key) || gloss;
+    return noun ? noun + (which ? ' ' + demonstrative[which] : '') : '';
+  }
+
+  function describeItem(text, question) {
+    const list = /^(.+?)で、?どれが(一番|1番)?(好き|嫌い)ですか$/u.exec(text);
+    if (list) {
+      const items = list[1].split(/と、?/u).map(namedItem);
+      if (items.length >= 2 && items.length <= 6 && items.every(Boolean)) {
+        const last = items.pop();
+        const verb = list[3] === '好き' ? 'thích' : 'ghét';
+        const category = [...items, last].every(item => item.startsWith('mùa ')) ? 'mùa nào' : 'gì';
+        return sentence('trong số ' + items.join(', ') + ' và ' + last + ', bạn ' + verb + ' ' + category + ' nhất', true);
+      }
+    }
+    const compare = /^(.+?)と、?(.+?)、?(どちら|どっち)が(好き|嫌い)(?:です)?か$/u.exec(text);
+    if (compare) {
+      const a = namedItem(compare[1]), b = namedItem(compare[2]);
+      if (a && b) return sentence('bạn ' + (compare[4] === '好き' ? 'thích ' : 'ghét ') + a + ' hay ' + b + ' hơn', true);
+    }
+    const like = /^(?:(私|わたし|僕)は、?)?(.+?)(が|も|は)(少し|とても)?(好き|嫌い)です(か)?$/u.exec(text);
+    if (like) {
+      const noun = namedItem(like[2]);
+      const ask = question || !!like[6];
+      if (!noun || (like[1] && ask)) return '';
+      const verb = like[5] === '好き' ? 'thích ' : 'ghét ';
+      const degree = like[4] === '少し' ? 'hơi ' : like[4] ? 'rất ' : '';
+      return sentence((ask ? 'bạn ' : 'tôi ') + (like[3] === 'も' ? 'cũng ' : '') +
+        degree + verb + noun + (ask ? ' không' : ''), ask);
+    }
+    // An attributive adjective precedes the noun. Preserve an optional
+    // greeting and addressee when ASR combines them with the description.
+    const description = /^(?:(こんにちは|こんばんは|おはようございます)[、。](?:([ぁ-ヿ一-龯]{1,8})さん[、。])?)?(.+?)い(.+)です(ね|か)?$/u.exec(text);
+    if (description && adjectives.has(description[3])) {
+      const item = namedItem(description[4]);
+      if (item) {
+        const greeting = { こんにちは: 'Xin chào', こんばんは: 'Chào buổi tối', おはようございます: 'Chào buổi sáng' };
+        const intro = description[1] ? greeting[description[1]] + (description[2] ? ' ' + description[2] + 'さん' : '') + '. ' : '';
+        const ask = question || description[5] === 'か';
+        const tail = ask ? ' à' : description[5] === 'ね' ? ' nhỉ' : '';
+        return intro + sentence(item + ' ' + adjectives.get(description[3]) + tail, ask);
+      }
+    }
+    const topic = /^(.+?)は、?(.+)です(か|ね)?$/u.exec(text);
+    if (!topic) return '';
+    const noun = namedItem(topic[1]);
+    if (!noun) return '';
+    const ask = question || topic[3] === 'か';
+    const predicate = topic[2];
+    if (predicate === '何時' && ask) return sentence(noun + ' lúc mấy giờ', true);
+    if (predicate === 'どこ' && ask) return sentence(noun + ' ở đâu', true);
+    const position = /^(.+?)の(隣|前|中|後ろ|下|上|右|左)$/u.exec(predicate);
+    const prep = { 隣: 'bên cạnh', 前: 'trước', 中: 'trong', 後ろ: 'sau', 下: 'dưới', 上: 'trên', 右: 'bên phải', 左: 'bên trái' };
+    const place = position && namedItem(position[1]);
+    const loc = place ? prep[position[2]] + ' ' + place : /^(ここ|そこ|あそこ)$/u.test(predicate) && places.get(predicate);
+    const tail = ask ? ' à' : topic[3] === 'ね' ? ' nhỉ' : '';
+    if (loc) return sentence(noun + ' ở ' + loc + tail, ask);
+    const adj = /^(.+?)(い|くない)$/u.exec(predicate);
+    if (!adj || !adjectives.has(adj[1])) return '';
+    const value = adjectives.get(adj[1]);
+    if (ask && adj[2] === 'い') return sentence(noun + ' có ' + value + ' không', true);
+    return sentence(noun + ' ' + (adj[2] === 'くない' ? 'không ' : '') + value + tail, ask);
+  }
+
+  function schedule(text, question) {
+    // Reuse the kanji digit table without allowing impossible calendar days.
+    const date = /^(?:私は)?([一二三四五六七八九十\d]{1,3})月([一二三四五六七八九十\d]{1,3})日です(か)?$/u.exec(text);
+    if (date) {
+      const month = hours.get(date[1]);
+      const day = calendarDays.get(date[2]);
+      if (!(month >= 1 && month <= 12 && day >= 1 && day <= [0,31,29,31,30,31,30,31,31,30,31,30,31][month])) return '';
+      return sentence((text.startsWith('私は') ? 'của tôi là ' : '') + 'ngày ' + day + ' tháng ' + month, question || !!date[3]);
+    }
+    // 何日から asks for the start date. 何日間 asks for a duration.
+    // Retain a name as written rather than guessing its pronunciation.
+    const ask = /^(?:([ぁ-ヿ一-龯]{1,8})さん、)?(?:(今年|去年|来年|私|あなた)の)?(.+?)は(何月何日|何曜日|何日から|何日まで|何日間)ですか$/u.exec(text);
+    if (ask) {
+      const event = namedItem(ask[3]);
+      const suffix = { 今年: ' năm nay', 去年: ' năm ngoái', 来年: ' năm sau', 私: ' của tôi', あなた: ' của bạn' };
+      const query = { 何月何日: 'là ngày mấy tháng mấy', 何曜日: 'là thứ mấy',
+        何日から: 'bắt đầu từ ngày mấy', 何日まで: 'kéo dài đến ngày mấy', 何日間: 'kéo dài mấy ngày' };
+      const name = ask[1] ? ask[1] + 'さん, ' : '';
+      if (event) return sentence(name + event + (suffix[ask[2]] || '') + ' ' + query[ask[4]], true);
+    }
+    const change = /^(.+?)が(始まり|終わり)(ました|ます)(か)?$/u.exec(text);
+    if (!change) return '';
+    const event = namedItem(change[1]);
+    if (!event) return '';
+    const action = change[2] === '始まり' ? 'bắt đầu' : 'kết thúc';
+    const past = change[3] === 'ました';
+    const query = question || !!change[4];
+    return sentence(event + (past && !query ? ' đã ' : ' ') + action + (query ? past ? ' chưa' : ' à' : ''), query);
+  }
+  const calendarDays = new Map(hours);
+  for (let day = 24; day <= 31; day++) {
+    calendarDays.set(String(day), day);
+    calendarDays.set(day < 30 ? '二十' + digits[day % 10] : day === 30 ? '三十' : '三十一', day);
+  }
+
   function conversation(phrase, question) {
+    const event = schedule(phrase, question);
+    if (event) return event;
+    const description = describeItem(phrase, question);
+    if (description) return description;
+    const choice = choices(phrase, question);
+    if (choice) return choice;
+    const personLine = introductions(phrase, question) || reportedSpeech(phrase, question);
+    if (personLine) return personLine;
     const spoken = fragment(phrase, question) || spokenVerb(phrase.replace(/こここで/gu, 'ここで'), question);
     if (spoken) return spoken;
     const items = itemPhrase(phrase, question);
@@ -223,6 +462,23 @@
     // Pure digit strings (codes and telephone numbers) must retain all
     // digits including leading zeroes instead of going through generation.
     if (/^\d[\d-]{2,22}\d$/u.test(phrase)) return phrase;
+    // ASR may collapse a short answer into the previous question.
+    const pair = /^(.+(?:です|ます)か)[?。、]?(はい|いいえ)$/u.exec(phrase);
+    if (pair && !question) {
+      const ask = introductions(pair[1], true) || reportedSpeech(pair[1], true);
+      if (ask) return ask + (pair[2] === 'はい' ? ' Vâng.' : ' Không.');
+    }
+    const excuse = /^すみません[、。](.+)$/u.exec(phrase);
+    if (excuse) {
+      const meaning = describeItem(excuse[1], question);
+      if (meaning) return 'Xin lỗi, ' + meaning[0].toLowerCase() + meaning.slice(1);
+    }
+    const connect = /^(でも|そして|それから)、?(.+)$/u.exec(phrase);
+    if (connect) {
+      const meaning = conversation(connect[2], question);
+      if (meaning) return ({ でも: 'Nhưng ', そして: 'Và ', それから: 'Rồi ' })[connect[1]] +
+        meaning[0].toLowerCase() + meaning.slice(1);
+    }
     const spoken = conversation(phrase, question) || withResponses(phrase, question);
     if (spoken) return spoken;
     const lead = /^(?:(?:えー?と?|あの|まあ|うーん)[、?]?)?(?:(じゃあ?|では|それじゃあ?)(?:さあ?|ね)?、?)?([ぁ-ヿ一-龯]+)$/u.exec(phrase);
@@ -265,6 +521,15 @@
       const tail = fixed.get(body);
       return sentence(prefix + tail[0].toLowerCase() + tail.slice(1, -1), tail.endsWith('?'));
     }
+    const routine = /^(お?風呂に入り|シャワーを浴び|寝|起き|出かけ|休み|食べ)(ます|ました|ません|ませんでした|たいです)(か)?$/u.exec(body);
+    if (routine && !(routine[3] && routine[2].startsWith('ません'))) {
+      const ask = question || !!routine[3] || when?.[1] === 'いつ';
+      const action = { 風呂に入り: 'đi tắm', お風呂に入り: 'đi tắm', シャワーを浴び: 'tắm vòi sen',
+        寝: 'đi ngủ', 起き: 'thức dậy', 出かけ: 'ra ngoài', 休み: 'nghỉ', 食べ: 'ăn' }[routine[1]];
+      const past = routine[2] === 'ました' && ask && when?.[1] !== 'いつ';
+      return sentence(prefix + (ask ? 'bạn ' : '') + (past ? '' : forms.get(routine[2])) + action +
+        (ask && when?.[1] !== 'いつ' ? past ? ' chưa' : ' không' : ''), ask);
+    }
     const adj = /^(一番|1番|とても|すごく)?(.+?)(い|かった|くない|くなかった)(?:です)?(か|ね)?$/u.exec(body);
     if (adj && adjectives.has(adj[2])) {
       const degree = adj[1] || '';
@@ -295,6 +560,19 @@
     const tense = query && !wh && form === 'ました' ? '' : forms.get(form);
     return sentence(prefix + subject + tense + action + ' ' + target + suffix, query);
   }
+
+  // The service worker can also page in a single unambiguous noun from
+  // the larger dictionary. Do not translate bare topics without a question.
+  translatePhrase.nounQuestion = async (text, lookup) => {
+    const question = /^(?:(私|わたし|僕|あなた|彼|彼女)の)?([ァ-ヿー一-龯]{2,16})は(どこですか[?。]?|\?)$/u.exec(
+      text.normalize('NFKC').replace(/\s+/gu, ''));
+    if (!question) return '';
+    const [, owner, word, ending] = question;
+    const gloss = await lookup(word);
+    if (!gloss || !/^[\p{L} ]{1,36}$/u.test(gloss)) return '';
+    const name = gloss[0].toLowerCase() + gloss.slice(1) + (owner ? ' của ' + owners[owner] : '');
+    return sentence(ending === '?' ? 'còn ' + name + ' thì sao' : name + ' ở đâu', true);
+  };
 
   if (typeof module !== 'undefined') module.exports = translatePhrase;
   else globalThis.translatePhrase = translatePhrase;

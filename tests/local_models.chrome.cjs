@@ -23,11 +23,16 @@ benchmark(async ({ ctx, sw }) => {
   assert.equal(await standby.isChecked(), false);
   await standby.evaluate(el => el.click());
   await page.waitForFunction(async () => (await chrome.storage.local.get('jpSettings')).jpSettings.whisperStandby);
+  await page.waitForFunction(() => {
+    const status = document.querySelector('#standby-state');
+    return !status.hidden && status.textContent.includes('SenseVoice');
+  });
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#opt-standby').checked);
   await standby.evaluate(el => el.click());
   await page.waitForFunction(async () => !(await chrome.storage.local.get('jpSettings')).jpSettings.whisperStandby);
   await page.waitForFunction(() => document.querySelector('#whisper-browser-model').value === 'sense-ja');
+  assert.equal(await page.locator('#standby-state').evaluate(el => el.hidden), true);
   assert.equal(await direction.isDisabled(), true);
   assert.equal(await mode.inputValue(), 'phrases');
   assert.equal(await page.locator('#whisper-browser-device').evaluate(el => el.closest('.anki-field').hidden), true);

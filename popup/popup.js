@@ -254,6 +254,8 @@ document.addEventListener('DOMContentLoaded', () => {
     feedbackWebhookUrl: ''
   };
 
+  const standbyState = document.getElementById('standby-state');
+  let standbyPoll, standbyVersion = 0;
   let isLiveCaptionActive = false;
   let popupTabId = null;
   let switchCaptionTab = false;
@@ -438,11 +440,30 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshLiveCaptionState();
   }
 
+  async function refreshStandby() {
+    const version = ++standbyVersion;
+    clearTimeout(standbyPoll);
+    if (!optStandby.checked || optStandby.disabled || isLiveCaptionActive || !globalThis.chrome?.runtime?.id) {
+      standbyState.hidden = true;
+      return;
+    }
+    const state = await chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_STANDBY_STATUS' }).catch(() => null);
+    if (version !== standbyVersion) return;
+    standbyState.hidden = false;
+    const needsTranslation = optWhisperTranslate.checked && browserTranslation.value === 'local';
+    standbyState.textContent = !state?.preparing ? 'Chưa nạp sẵn. Kiểm tra gói SenseVoice đã cài.' :
+      !state.speech ? 'Đang nạp và chạy thử SenseVoice…' :
+      !needsTranslation ? 'SenseVoice đã sẵn sàng.' :
+      state.translation ? 'SenseVoice và bộ dịch đã sẵn sàng.' : 'SenseVoice đã sẵn sàng. Bộ dịch chưa nạp xong hoặc chưa cài.';
+    standbyPoll = setTimeout(refreshStandby, state?.speech && (!needsTranslation || state.translation) ? 5000 : 1000);
+  }
+
   function syncWhisperOptions() {
     const browser = selectWhisperPreset.value === 'browser';
     const sense = browser && browserModel.value === 'sense-ja';
     optStandby.disabled = !sense || !optWhisperTimeline.checked || !optAutoYouTube.checked ||
       browserTranslation.value === 'online';
+    refreshStandby();
     const fixed = sense || (browser && browserTranslation.value === 'phrases');
     if (fixed) selectWhisperDirection.value = 'ja-vi';
     const japanese = selectWhisperDirection.value === 'ja-vi';
@@ -535,6 +556,7 @@ document.addEventListener('DOMContentLoaded', () => {
         ? 'Dừng nhận diện âm thanh video (Alt+L)'
         : 'Bật phụ đề âm thanh tab này (Alt+L)';
     }
+    refreshStandby();
     if (state && state.lastError && whisperStatusBadge) {
       whisperStatusBadge.textContent = state.lastError.slice(0, 140);
       whisperStatusBadge.title = state.lastError;
@@ -899,6 +921,7 @@ document.addEventListener('DOMContentLoaded', () => {
       saveSettings();
     });
   }
+  optStandby.addEventListener('change', refreshStandby);
   for (const toggle of [optWhisperTranslate, optWhisperTimeline, optAutoYouTube]) {
     toggle.addEventListener('change', syncWhisperOptions);
   }

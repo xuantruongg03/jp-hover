@@ -149,10 +149,12 @@ test('a short phrase or empty result does not break the next line or reload the 
   await engine.prepareTranslation('ja-vi');
   const [worker] = translationWorkers;
   assert.equal(worker.messages[0].text, '');
+  assert.ok(!engine.translationReady);
   assert.equal((await engine.translate('でしょ', 'ja', 'vi')).translatedText, 'Đúng không?');
   const first = engine.translate('。', 'ja', 'vi');
   await new Promise(resolve => setImmediate(resolve));
   worker.onmessage({ data: { ready: true } });
+  assert.equal(engine.translationReady, true);
   worker.onmessage({ data: { empty: true, translatedText: '' } });
   assert.equal((await first).empty, true);
   const next = engine.translate('今日はいい天気です。', 'ja', 'vi');
@@ -248,6 +250,7 @@ test('Chrome creation overlaps listening, first phrase reuses the same promise',
   assert.equal((await engine.translate('おはようございます。', 'ja', 'vi')).provider, 'Từ điển');
   release({ translate: async () => 'Đọc sách.', destroy() {} });
   await warmup;
+  assert.equal(engine.translationReady, true);
   assert.equal((await first).provider, 'Chrome');
   assert.equal(created, 1);
   engine.close();
@@ -324,7 +327,29 @@ test('SenseVoice uses a CPU worker even on a machine offering a GPU', async () =
   const { engine, calls } = createEngine({ config: { whisperBrowserModel: 'sense-ja' } });
   await engine.load();
   assert.equal(engine.sense, true);
+  let silent = false;
+  const transcribe = engine.transcribe.bind(engine);
+  engine.transcribe = async (pcm, language) => {
+    silent = pcm.length === 3200 && pcm.every(v => v === 0) && language === 'ja';
+    return transcribe(pcm, language);
+  };
+  assert.equal(await engine.primeSenseVoice(), undefined);
+  assert.ok(silent);
   assert.equal(engine.short, false);
-  assert.deepEqual(calls, [['wasm', 'load']]);
+  assert.deepEqual(calls, [['wasm', 'load'], ['wasm', 'run']]);
   engine.close();
+});
+
+test('standby can prepare an installed Chrome language pair without starting a model download', async () => {
+  for (const available of [true, false]) {
+    const workers = [];
+    const { engine } = createEngine({ translationWorkers: workers, Translator: {
+      availability: async () => available ? 'available' : 'downloadable',
+      create: async () => ({ destroy() {} })
+    } });
+    await engine.prepareTranslation('ja-vi', true, false);
+    assert.equal(Boolean(engine.translationReady), available);
+    assert.equal(workers.length, 0);
+    engine.close();
+  }
 });

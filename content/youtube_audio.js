@@ -110,7 +110,10 @@
     function publish(packet) {
       packets.push(packet);
       total += packet.data.length;
-      while (total > 2 * 1024 * 1024 || packets.length > 20) total -= packets.shift().data.length;
+      // A single append may contain dozens of sub-second fragments before
+      // the scanner gets a turn. Preserve the opening under the same 2 MiB
+      // budget, with a separate bound on the number of tiny fragments.
+      while (total > 2 * 1024 * 1024 || packets.length > 128) total -= packets.shift().data.length;
       document.dispatchEvent(new CustomEvent('zyno:audio-ready'));
     }
     const observeMp4 = aac && mp4Reader(publish, (part, append) => {

@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+globalThis.JP_DICTIONARY = require('../data/dictionary.js').JP_DICTIONARY;
 const translate = require('../utils/phrase_translation.js');
 
 test('whole phrases preserve past tense, negatives, places and questions', () => {
@@ -94,4 +95,98 @@ test('spoken fragments and actions keep tense, the selected activity, and unfini
     ['本と。', 'Sách và…'], ['どこかに行ってよかった。', ''],
     ['会社で見た人が一番面白かった。', ''], ['飲んできませんでした。', '']
   ]) assert.equal(translate(source), expected, source);
+});
+
+test('introductions preserve family roles, ownership, direction and negative existence', () => {
+  for (const [ja, vi] of [
+    ['こちらは僕の妹です。', 'Đây là em gái của tôi.'],
+    ['その人はあなたのお兄さんですか？', 'Người đó là anh trai của bạn à?'],
+    ['あの方はどなたですか？', 'Vị kia là ai?'],
+    ['はい、姉です。', 'Vâng, chị gái.'],
+    ['兄と妹がいます。', 'Có anh trai và em gái.'],
+    ['弟と、姉もいますか？', 'Cũng có em trai và chị gái không?'],
+    ['息子がいません。', 'Không có con trai.'],
+    ['彼は先生ではありません。', 'Anh ấy không phải là giáo viên.'],
+    ['お父さんもいますかはい。', 'Cũng có bố không? Vâng.'],
+    ['娘と名前が分からない人がいます。', ''],
+    ['父は医者でしたが、今は違います。', ''], ['先生がいませんか。', ''],
+    ['兄がいますけど。', ''], ['これは兄の家です。', '']
+  ]) assert.equal(translate(ja), vi, ja);
+});
+
+test('choices and reported actions do not silently lose negation or fragments', () => {
+  for (const [ja, vi] of [
+    ['あの青いのを買いたいです。', 'Muốn mua cái xanh kia.'],
+    ['小さいのは高くないです。', 'Cái nhỏ không đắt.'],
+    ['でも、白いのも好きです。', 'Nhưng tôi cũng thích cái trắng.'],
+    ['その新しいのを見ましたか？', 'Bạn xem cái mới đó chưa?'],
+    ['新しいのがいいです。', 'Tôi thích cái mới hơn.'],
+    ['さっき何て言いましたか。', 'Vừa rồi bạn nói gì?'],
+    ['誰が言いましたか？', 'Ai đã nói vậy?'],
+    ['この先生が言いました。', 'Giáo viên này đã nói vậy.'],
+    ['もう一回読みましょうか。', 'Chúng ta đọc lại một lần nữa nhé?'],
+    ['新しいのを買いません。', ''], ['白いのが見えません。', ''],
+    ['すごいのが好きじゃないです。', ''], ['友達が言いましたけど。', '']
+  ]) assert.equal(translate(ja), vi, ja);
+});
+
+test('dictionary nouns need an unambiguous gloss and a complete supported predicate', () => {
+  for (const [ja, vi] of [
+    ['あの部屋は新しいですか。', 'Căn phòng kia có mới không?'],
+    ['その本は机の上です。', 'Sách đó ở trên bàn học.'],
+    ['ベッドは窓の隣です。', 'Giường ở bên cạnh cửa sổ.'],
+    ['昼御飯は何時ですか。', 'Bữa trưa lúc mấy giờ?'],
+    ['明日は出かけますか。', 'Ngày mai bạn ra ngoài không?'],
+    ['昨日はお風呂に入りましたか。', 'Hôm qua bạn đi tắm chưa?'],
+    ['冬と夏、どっちが好きですか？', 'Bạn thích mùa đông hay mùa hè hơn?'],
+    ['春も好きです。', 'Tôi cũng thích mùa xuân.'],
+    ['赤い本は机の上です。', ''], ['私の部屋は古いです。', ''],
+    ['あの店は高いです。', ''], ['お茶と未知の物、どちらが好きですか。', ''],
+    ['昨日は休みませんか。', ''], ['部屋は新しいですが、寒いです。', '']
+  ]) assert.equal(translate(ja), vi, ja);
+});
+
+test('dates, event questions and boundaries preserve days separately from clock hours', () => {
+  for (const [ja, vi] of [
+    ['三月三十一日です。', 'Ngày 31 tháng 3.'],
+    ['二月二十九日です。', 'Ngày 29 tháng 2.'],
+    ['来年の試験は何曜日ですか。', 'Kỳ thi năm sau là thứ mấy?'],
+    ['あなたの誕生日は何月何日ですか。', 'Sinh nhật của bạn là ngày mấy tháng mấy?'],
+    ['会議が始まりましたか？', 'Cuộc họp bắt đầu chưa?'],
+    ['授業が終わりました。', 'Buổi học đã kết thúc.'],
+    ['十二月三十二日です。', ''], ['４月３１日です。', ''], ['二月三十日です。', ''],
+    ['八月十日ではないです。', ''], ['会議が終わりません。', '']
+  ]) assert.equal(translate(ja), vi, ja);
+});
+
+test('use the full local dictionary and distinguish start dates from durations', () => {
+  for (const [ja, vi] of [
+    ['こんばんは、森さん。大きい電車ですね。', 'Chào buổi tối 森さん. Tàu điện to nhỉ.'],
+    ['新しいテーブルですか？', 'Bàn mới à?'], ['古い本ではありません。', ''],
+    ['郵便局はどこですか。', 'Bưu điện ở đâu?'],
+    ['すみません、お手洗いはどこですか？', 'Xin lỗi, nhà vệ sinh ở đâu?'],
+    ['交番はどこですか。', 'Đồn cảnh sát nhỏ khu phố ở đâu?'],
+    ['冬休みは何日間ですか。', 'Kỳ nghỉ đông kéo dài mấy ngày?'],
+    ['佐藤さん、来年の冬休みは何日からですか？', '佐藤さん, kỳ nghỉ đông năm sau bắt đầu từ ngày mấy?'],
+    ['夏休みは何日までですか。', 'Kỳ nghỉ hè kéo dài đến ngày mấy?'],
+    ['すみません、お手洗いはどこか分かりません。', ''], ['夏休みは何日ですか。', ''],
+    ['夏休みは何日からですか、それとも明日からですか。', '']
+  ]) assert.equal(translate(ja), vi, ja);
+});
+
+test('multi-option questions preserve every choice and reject unknown words', () => {
+  assert.equal(translate('日本語と英語とベトナム語で、どれが一番好きですか？'),
+    'Trong số tiếng Nhật, tiếng Anh và tiếng Việt, bạn thích gì nhất?');
+  assert.equal(translate('春と夏と未知の語でどれが好きですか？'), '');
+  assert.equal(translate('春と夏でどれが好きですか、それとも冬？'), '');
+});
+
+test('short topic questions consult a single noun, without guessing a missing verb', async () => {
+  const lookup = async w => ({ 眼鏡: 'Kính đeo mắt', 時計: 'Đồng hồ', 万年筆: 'Bút máy' })[w];
+  assert.equal(await translate.nounQuestion('私の眼鏡は？', lookup), 'Còn kính đeo mắt của tôi thì sao?');
+  assert.equal(await translate.nounQuestion('僕の時計はどこですか。', lookup), 'Đồng hồ của tôi ở đâu?');
+  assert.equal(await translate.nounQuestion('私の万年筆は？', lookup), 'Còn bút máy của tôi thì sao?');
+  for (const text of ['万年筆は', '万年筆はどこですか、教えてください。', '私の新しい時計は？', '時計は高い？']) {
+    assert.equal(await translate.nounQuestion(text, lookup), '');
+  }
 });

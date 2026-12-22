@@ -58,5 +58,38 @@ def score(report, transcripts):
         timings("From reference end to translation (ms)", (r["delayMs"] for r in rows if "delayMs" in r))
 
 
+def score_playlist(paths):
+    """Score every file even when an earlier cue misses the deadline."""
+    total = on_time = translated = first_ok = 0
+    for path in paths:
+        report = json.loads(Path(path).read_text(encoding="utf-8"))
+        rows = report["lines"]
+        times = []
+        ref = report.get("referenceOnsetMs")
+        for i, row in enumerate(rows):
+            total += 1
+            if not row.get("translation") or row.get("translatedAt") is None:
+                continue
+            translated += 1
+            start = row["start"] * 1000
+            origin = ref if i == 0 and ref is not None else start
+            lag = row["translatedAt"] * 1000 - origin
+            ok = (abs(start - origin) < 500 and 0 <= lag < 1000
+                  and row["translatedAt"] < row["end"])
+            on_time += ok
+            if i == 0:
+                first_ok += ok
+            times.append((i, round(lag), ok))
+        first = times[0][1] if times and times[0][0] == 0 else "missing"
+        print(Path(path).name, "opening", first, "ms", "(reference)" if ref is not None else "(detected)",
+              "in time", sum(t[2] for t in times), "/", len(rows))
+    print("Opening in time", first_ok, "/", len(paths), "translated", translated, "/", total,
+          "in time", on_time, "/", total)
+    # Timing and coverage only. The text still requires a semantic review.
+    return bool(paths) and first_ok == len(paths) and on_time == total
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--playlist"]:
+        sys.exit(0 if score_playlist(sys.argv[2:]) else 1)
     score(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")), sys.argv[2:])

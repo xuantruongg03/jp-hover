@@ -57,7 +57,7 @@ Khác biệt hoàn toàn với các phần mềm thương mại đắt đỏ (nh
 
 [Xem kết quả thử và các giới hạn của chế độ tự bật](docs/live-audio.md#tự-bật-trên-youtube)
 
-**Giảm trễ câu đầu trong 2.2.3** — Nếu đã cài SenseVoice, chọn **SenseVoice · Chỉ tiếng Nhật · CPU**, **Trên máy · Tự động** và bật hai tùy chọn tự động của YouTube. Bật thêm **Nạp sẵn SenseVoice khi mở Chrome** nếu chấp nhận dùng thêm RAM. Tiện ích chuẩn bị các gói đã cài ngay khi bật tùy chọn và khi Chrome khởi động, giữ chờ tối đa 10 phút, không thu âm trong lúc chờ. Nếu mở video trước khi nạp xong, câu đầu có thể vẫn trễ. Rê chuột lên dòng thông tin dưới phụ đề để xem độ trễ theo mốc câu trong video.
+**Giảm trễ câu đầu trong 2.2.4** — Nếu đã cài SenseVoice, chọn **SenseVoice · Chỉ tiếng Nhật · CPU**, **Trên máy · Tự động** và bật hai tùy chọn tự động của YouTube. Bật thêm **Nạp sẵn SenseVoice khi mở Chrome** nếu chấp nhận dùng thêm RAM. Tiện ích chuẩn bị các gói đã cài ngay khi bật tùy chọn và khi Chrome khởi động, giữ chờ tối đa 10 phút, không thu âm trong lúc chờ. Popup báo riêng trạng thái nạp bộ nghe và bộ dịch. Khi đổi video tự động, tiện ích có thể dùng lại mô hình đang rảnh. Câu đầu vẫn có thể trễ hơn một giây khi mô hình chưa nạp xong hoặc khi M2M100 phải dịch câu tự do. Rê chuột lên dòng thông tin dưới phụ đề để xem độ trễ theo mốc câu trong video.
 
 **Video có phụ đề** — Tiện ích tự tìm phụ đề Nhật và Việt mà trình phát YouTube cung cấp. Nhìn thanh trạng thái để phân biệt **YouTube · CC gốc**, **YouTube · CC tự động** và nhận dạng âm thanh. Khi có bản Việt gốc khớp thời gian, tiện ích ưu tiên dùng bản đó. Nếu không lấy được đường phụ đề, có thể mở **Hiện bản chép lời** trong mô tả video để ưu tiên lời gốc thay cho nhận dạng âm thanh.
 

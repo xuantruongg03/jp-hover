@@ -192,6 +192,12 @@ async function main() {
     });
     await a.page.waitForFunction(() => Array.from(document.querySelector('#player video').textTracks)
       .every(t => t.mode === 'disabled'), null, { timeout: 3000 });
+    // Restoring track modes happens in the page before the MV3 worker
+    // receives the timeline-off message. Check both sides of that handoff.
+    const deadline = Date.now() + 3000;
+    while (await sw.evaluate(() => liveCaptionState.timeline) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
     assert.equal(await sw.evaluate(() => liveCaptionState.timeline), false);
     console.log('Passed timed captions, 15s lookahead, seeks, cache and return to live audio.');
   } finally {

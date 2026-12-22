@@ -2,6 +2,8 @@
 
 ## Kết luận
 
+**Bản 2.2.4 chưa đạt mục tiêu một giây.** Ở hai hội thoại mới chưa dùng chỉnh mã, câu đầu trễ 1,72 và 2,57 giây. Bản này sửa lỗi mất đầu video khi trình phát nạp nhiều gói ngắn cùng lúc, tách lời nói tốt hơn khi có tiếng nền và cho phép dùng lại mô hình giữa các video. Các câu cần M2M100 vẫn có thể vượt một giây ngay cả khi nạp sẵn. Đã thử trên Chrome 159 bằng âm thanh cục bộ. Proxy Cloud chặn cả YouTube lẫn Hugging Face trước khi tải trang. [Xem cách đo và những trường hợp còn sai](#kiểm-thử-224).
+
 **Bản 2.2.3** giữ được ý chính ở **17/22 dòng** trong hai bản thu đã dùng để phát triển, so với **11/22** ở bản 2.2.2. Đây là tự đánh giá thủ công. Trong hai lần mở thẳng trang phát thử sau khi chuẩn bị mô hình trên máy, câu đầu trễ 354 ms và 488 ms. Vẫn có trường hợp vượt một giây khi chưa nạp mô hình hoặc phải sinh câu bằng M2M100. Chưa xác minh được trên [video người dùng gửi](https://www.youtube.com/watch?v=bGSIxgnNITk).
 
 **Bài tập có mẫu sẵn.** Trên Google Chrome 159, chế độ SenseVoice và Mẫu câu dịch đúng 27/27 câu tiếng Nhật tổng hợp thuộc phạm vi đã hỗ trợ. Trung vị là **648 ms**, phân vị 95 là **918 ms**, lâu nhất **919 ms** từ lúc dứt lời đến lúc bản dịch đầy đủ hiện trong DOM. Đây là hai bộ bài tập dùng để phát triển tính năng. Các mẫu và bản dịch kỳ vọng do người phát triển đặt ra, chưa được thẩm định độc lập.
@@ -49,11 +51,97 @@ Phát liền hai vòng 27 tệp qua cùng một phiên Chrome, khoảng cách gi
 
 ### Tự bật trên YouTube
 
-**Luồng xử lý.** Chế độ tự bật chỉ chạy ở trang xem video `/watch?v=…` đang hiển thị, khi tiện ích, chế độ trong trình duyệt và hai tùy chọn tự động đều bật. Chế độ dịch trực tuyến và chế độ máy chủ yêu cầu người dùng tự bật. Nếu đã chọn SenseVoice, tiện ích có thể chuẩn bị mô hình đã nhập ngay lúc tải trang chủ, trang kết quả hoặc video. Sau 90 giây không sử dụng, tiện ích giải phóng mô hình chờ. Tắt khung phụ đề giữ nguyên lựa chọn đến khi đổi video trong trang hoặc tải lại. Phiên nghe thủ công trên tab khác được ưu tiên.
+**Luồng xử lý.** Chế độ tự bật chỉ chạy ở trang xem video `/watch?v=…` đang hiển thị, khi tiện ích, chế độ trong trình duyệt và hai tùy chọn tự động đều bật. Chế độ dịch trực tuyến và chế độ máy chủ yêu cầu người dùng tự bật. Nếu đã chọn SenseVoice, tiện ích có thể chuẩn bị mô hình đã nhập ngay lúc tải trang chủ, trang kết quả hoặc video. Mô hình chờ được giải phóng sau 90 giây, hoặc 10 phút nếu bật nạp sẵn lúc mở Chrome. Tắt khung phụ đề giữ nguyên lựa chọn đến khi đổi video trong trang hoặc tải lại. Phiên nghe thủ công trên tab khác được ưu tiên.
 
-Tiện ích ưu tiên đường phụ đề HTML5, các đường phụ đề do YouTube cung cấp và bản chép lời đã mở. Nếu không có, tiện ích đọc gói hoàn chỉnh của trình phát qua MediaSource. Gói có thể được nạp trong nhiều lần hoặc nhiều gói cùng một lần. WebM/Opus dùng mốc thời gian Cluster. MP4/AAC phân mảnh dùng thang thời gian `mdhd` và mốc giải mã `tfdt`. Giới hạn từng luồng là 20 gói và 2 MiB dữ liệu đã ghép, tối đa 512 KiB mỗi gói. Tiện ích không yêu cầu phát lại, tua, thay đổi tốc độ, tải lại video hay bấm nút của YouTube. Livestream, quảng cáo, video có khóa nội dung, nguồn chưa đủ dữ liệu và các dạng luồng khác có thể không có phụ đề tự động.
+Tiện ích ưu tiên đường phụ đề HTML5, các đường phụ đề do YouTube cung cấp và bản chép lời đã mở. Nếu không có, tiện ích đọc gói hoàn chỉnh của trình phát qua MediaSource. Gói có thể được nạp trong nhiều lần hoặc nhiều gói cùng một lần. WebM/Opus dùng mốc thời gian Cluster. MP4/AAC phân mảnh dùng thang thời gian `mdhd` và mốc giải mã `tfdt`. Giới hạn từng luồng là 128 gói và 2 MiB dữ liệu đã ghép, tối đa 512 KiB mỗi gói. Tiện ích không yêu cầu phát lại, tua, thay đổi tốc độ, tải lại video hay bấm nút của YouTube. Livestream, quảng cáo, video có khóa nội dung, nguồn chưa đủ dữ liệu và các dạng luồng khác có thể không có phụ đề tự động.
 
 Khi đọc trước bằng SenseVoice, tiện ích giữ khoảng ngập ngừng ngắn, chấp nhận khoảng nghỉ 160 ms sau 2,9 giây lời thoại và giới hạn lượt nhận dạng ở 5,5 giây. Nếu một đoạn có nhiều câu, mốc token CTC sau dấu kết câu giúp tách thành các dòng theo đồng hồ media. Lời quá ngắn được giữ cùng câu kế tiếp. Mỗi bước CTC dài 60 ms, nên mốc trong câu chỉ là ước lượng.
+
+#### Kiểm thử 2.2.4
+
+**Vì sao trễ hoặc mất câu đầu**
+
+- Khi trình phát nạp hơn 20 gói ngắn trước lần đọc đầu tiên, bộ đệm cũ loại bỏ phần mở đầu dù vẫn còn chỗ. Ba video thử có tiếng nói từ 258, 323 và 294 ms. Trước sửa, phụ đề bắt đầu ở 2.981, 8.201 và 2.673 ms. Nếu chỉ đo từ dòng đầu hiện ra, video thứ nhất sẽ được tính nhầm là đạt với 577 ms. Bản này tăng giới hạn số gói lên 128, vẫn giới hạn dữ liệu ở 2 MiB. Nguồn nạp vượt cả cửa sổ mới vẫn có thể mất đoạn.
+- Chọn **Nạp sẵn SenseVoice khi mở Chrome** để khởi tạo bộ nhận dạng với 200 ms tín hiệu im lặng, kiểm tra gói dịch đã cài và xem trạng thái trong popup. Khi tự chuyển video, tiện ích giữ bộ xử lý SenseVoice nếu đang rảnh và còn tương thích. Không chuyển hàng đợi âm thanh. Dừng thủ công, gặp lỗi, tắt tính năng hoặc hết thời gian chờ sẽ giải phóng mô hình. Bật tính năng này tốn thêm RAM.
+- Trong chế độ đọc trước tự động, ngưỡng ngắt lời thay đổi theo khoảng yên nhất trong khoảng 6 giây gần đây nếu mức giọng nói đủ cao so với nền. Các mẫu dịch trong trình duyệt dùng thêm từ điển danh từ và kiểm tra cả câu, gồm quan hệ gia đình, so sánh, vị trí, hoạt động và lịch. Câu ngoài phạm vi vẫn cần Chrome Translator hoặc M2M100.
+
+- Khi bộ đọc trước quét xong, mã phiên thu trực tiếp thay đổi. Tiện ích giữ những bản dịch còn đang xử lý cho cùng video và loại bỏ kết quả của video đã đóng. Một lượt trước khi sửa đánh mất bốn bản dịch trong 50 dòng. Trường hợp này có kiểm thử riêng trong tests/live_audio.test.cjs.
+
+**Cách đo.** Chrome 159 trên Linux, hồ sơ tạm với tiện ích MV3 thật, SenseVoice CPU và M2M100 q8 nhập từ máy. Phát WebM/Opus trên trình phát MediaSource cục bộ, giữ nguyên tốc độ, không dừng video, không dùng tabCapture. Số đo tính từ khi lời bắt đầu tới khi bản dịch xuất hiện trong DOM theo đồng hồ video. Mốc độc lập lấy từ tệp WAV bằng FFmpeg. Với các dòng sau dùng mốc do tiện ích phát hiện. Một dòng phải hiện trước cuối câu và trễ dưới 1.000 ms mới được tính là kịp. Cột này chỉ đo thời gian. Tự chấm nghĩa theo từng lượt nói trong bản gốc, yêu cầu giữ được các ý chính, đối tượng, thời gian và phủ định. Chấp nhận cách xưng hô khác nếu không đảo vai người nói. Mỗi lượt có thể gồm nhiều dòng phụ đề.
+
+**So với 2.2.3 trên cùng bản thu.** Chạy ba WebM liên tiếp sau 10.716 ms nạp mô hình trong hồ sơ mới. Không tính thời gian nạp trước vào độ trễ theo lời thoại. Không thấy tạm dừng, tua, đổi âm lượng hay thu tab. Mốc đầu trong bảng này do bộ nghe phát hiện.
+
+| Bản thu Nexdata | Có tiếng Việt | Đúng hạn | Trễ câu đầu | Giữ được ý chính |
+| --- | ---: | ---: | ---: | ---: |
+| Du lịch | 9/9 | 9/9 | 379 ms | 7/9 |
+| Điện thoại | 13/13 | 13/13 | 503 ms | 10/13 |
+| Năm câu riêng | 5/5 | 4/5 | 1.432 ms | 2/5 |
+
+Như bản trước, 17/22 dòng của hai hội thoại giữ được ý chính, theo cùng cách chấm ở bảng 2.2.3. Lỗi ký tự tiếng Nhật lần lượt là 38/142 và 23/133. Bài năm câu vẫn thiếu tên địa phương khi hỏi về mưa và mất ý nhờ người khác điều chỉnh nhiệt độ. Ngưỡng một giây chưa đạt ổn định. Phép thử phụ đề Nhật và Việt sẵn có, độc lập với đường âm thanh này, hiện dòng đầu sau 42 ms trên trình phát thử.
+
+**Các phép thử trong lúc phát triển.** Ba hội thoại về phòng, giờ tắm và các mùa trong bộ Kiki set-02, lần chạy 20260525T213201Z-fztc4b, hội thoại 03, 08, 13. Trước khi mở rộng mẫu câu, bản dịch đầu trễ 1.449, 2.484 và 2.511 ms. Khi phát lại với mô hình đã nạp, cả 31 dòng hiện trong hạn, câu đầu trễ lần lượt 296, 419 và 458 ms theo mốc tự nhận dạng. Vẫn nhận nhầm 戸 thành 塔 trong câu yêu cầu đóng cửa và dịch sai mốc năm. Ba bài này đã được dùng để sửa mã. Khi chỉ chờ cố định 10 giây để nạp mô hình, một lượt thử khác mất 4.955 ms cho câu đầu.
+
+**Giọng người đọc.** Ghép năm tệp đầu theo thứ tự tên trong mẫu [Nexdata](https://github.com/Nexdata-AI/234-Hours-Japanese-Speech-Data-by-Mobile-Phone_Reading/tree/865c1418905816743edd8ee4adb7ad40408d219a) có mã T0048G0001S0001, T0048G0004S0002, T0048G0005S0001, T0048G0007S0001 và T0048G0027S0001. Ngưỡng cũ cắt ngang từ khi đủ 5,5 giây, chỉ hiện tiếng Việt ở 3/5 đoạn. Sau sửa hiện 5/5, bốn dòng kịp, câu đầu trễ 3.533 ms. Chỉ câu thứ hai giữ rõ ý chính. SenseVoice nhận 2,7% thành 27%, M2M100 dịch sai nội các và thuật ngữ ô tô. Không dùng kết quả này làm nguồn xác nhận số liệu.
+
+**Đối chứng phần mở đầu.** Phát liền ba bài 04, 11 và 16 thuộc lần chạy 20260525T213201Z-fztc4b, set-02. Mốc tham chiếu lần lượt là 258, 323 và 294 ms. Hai bộ xử lý đã nạp trong 6.593 ms trước khi mở trang. Sau sửa bộ đệm, cả ba câu đầu đều xuất hiện, độ trễ lần lượt 323, 360 và 227 ms. 28/28 dòng kịp hạn. Đây là bộ phát triển, có câu đúng thời gian nhưng sai nghĩa. Bài về quần áo bị nhận nhầm 着ます thành 置きます, và 靴下 bị dịch thành giày thay vì tất.
+
+**Độ chính xác với hội thoại mới.** Ba bài đầu bảng ban đầu chưa được dùng để xây mẫu. Sau lần thử đầu, đã sửa cách dùng từ điển và phân biệt ngày bắt đầu với thời lượng. Khi đo lại, số lượt nói giữ ý tăng từ 7/22 lên 11/22. Đây là 22 lượt nói tổng hợp khác với 22 dòng của hai bản thu Nexdata. Hồ sơ thử mất 10.921 ms để chuẩn bị mô hình trước khi mở bài đầu. Bảng sau dùng số thứ tự lượt nói trong lời thoại gốc.
+
+| Chủ đề theo thứ tự chạy | Lượt giữ ý, đánh số từ 1 | Giữ ý | Dòng đúng hạn | Độ trễ đầu |
+| --- | --- | ---: | ---: | ---: |
+| Hỏi đường | 1, 3, 4, 6 | 4/6 | 8/8 | 141 ms |
+| Nghỉ hè | 1, 3, 4, 6 | 4/6 | 9/9 | 593 ms |
+| Thăm phòng | 1, 4, 5 | 3/10 | 12/12 | 531 ms |
+
+Lần trước ba mốc này là 133, 3.096 và 2.181 ms. Mốc đầu tiên chỉ là “Xin lỗi”. Câu hỏi về đồn cảnh sát xuất hiện sau 3 ms tính từ mốc riêng của nó. Khi máy bận đã ghi nhận 1.075 ms với câu hỏi nghỉ hè, dù hai mô hình đều đã nạp. Thời gian chờ không cố định.
+
+Các lỗi còn gặp gồm nhầm hướng “đó” với “đây”, dịch khoảng ngày 10–20 thành số ngày, nhận sai chủ thể và gộp lời của hai người vào một dòng. Khi chấm, lượt có nhiều ý chỉ được tính đúng khi giữ đủ các ý chính. Ví dụ, câu khen đồng hồ đúng một phần nhưng lời cảm ơn lại gắn nhầm vào câu trước. Các con số là tự đánh giá thủ công, chưa có người chấm độc lập.
+
+**Hai bài về bút máy và bốn mùa.** Trước khi thay đổi bộ dịch, câu hỏi về bút máy mất 878 ms và dịch sai thành “mút hàng ngàn năm”. Bài về các mùa hiển thị đủ câu đầu tiếng Nhật nhưng thiếu bản dịch. Tính cả năm bài ở lần đó, chỉ 49/50 dòng kịp và 4/5 đoạn mở đầu hiện tiếng Việt đúng hạn. Đã bổ sung tra danh từ có một nghĩa trong từ điển phân trang đi kèm tiện ích và kiểm tra đầy đủ danh sách từ hai đến sáu lựa chọn. Khi một mục không xác định, cả câu được chuyển cho bộ dịch thông thường.
+
+**Phát lại sau khi sửa.** Hai bộ xử lý đã nạp 10.213 ms trước khi mở trang. Hai bài vừa sửa có 21/21 dòng đúng hạn. Bản thu bút máy có khoảng 1,34 giây im lặng trước khi nói nên tiện ích đọc trước được cả câu đầu. Đây là thời gian theo mốc giọng nói, không phải thời gian dịch máy từ đầu. Câu hỏi bốn mùa trước đó bị mất bản dịch, nay giữ đủ bốn lựa chọn. Chấm thủ công theo thứ tự các lượt nói trong bản gốc.
+
+| Bài | Lượt giữ ý | Giữ ý | Dòng đúng hạn | Độ trễ đầu |
+| --- | --- | ---: | ---: | ---: |
+| Bút máy, đã dùng chỉnh mã | 1, 2, 3 | 3/6 | 9/9 | 5 ms |
+| Bốn mùa, đã dùng chỉnh mã | 1–6, 9 | 7/9 | 12/12 | 521 ms |
+| Căn hộ, chưa dùng chỉnh mã | 1, 2, 5, 7, 8, 10 | 6/10 | 19/20 | 1.722 ms |
+| Cửa hàng quần áo, chưa dùng chỉnh mã | Không có lượt đủ ý | 0/10 | 10/11 | 2.572 ms |
+
+Hai lượt đầu vừa được cải thiện không giải quyết hết lỗi dịch tự do. Chẳng hạn “tìm thấy trong hộp” thành “tôi ở trong hộp”, và lời rủ đi chơi bị dịch thành câu hỏi phủ định.
+
+**Hai bài độc lập chưa đạt.** 31/31 dòng hiện tiếng Việt nhưng hai câu đầu đều vượt một giây và chỉ 6/20 lượt nói giữ đủ ý theo đánh giá thủ công. Bài căn hộ có 3 lỗi ký tự trên 181 ký tự. Bài cửa hàng có 6 lỗi trên 154 ký tự. Bộ dịch nhầm “ngày 10 tháng trước” thành “10 tháng trước” và váy thành áo. Ở bài cửa hàng có nhiều cụm dịch được một phần, nhưng khi chấm theo cả lượt nói, lời mời đi kèm câu chào bị mất, loại trang phục bị đổi, lời đồng ý bị gộp vào câu hỏi và hành động cởi áo bị đảo vai. Không dùng số dòng được hiển thị làm điểm dịch đúng. Ưu tiên tiếp theo là đánh giá bộ dịch Nhật → Việt khác trên cùng lời Nhật và cải thiện tách lượt nói. Không thể kết luận rằng chỉ cần tăng tốc nhận dạng là đủ.
+
+**Nghiệm thu.** Đã chạy 94 kiểm thử Node.js và bảy kịch bản Chrome riêng về bật tự động, lỗi thu tab, bộ đệm trên hai loại trang, phụ đề có sẵn, gói mô hình, bố cục và tra cứu. Tất cả đều qua. Phép đo thời gian trên bảy hội thoại ở hai lượt trên trả mã 1 như thiết kế vì chỉ 5/7 câu đầu và 79/81 dòng kịp hạn. Năm bài đầu đã dùng để phát triển, hai bài cuối đánh giá riêng. Không ghi nhận tua, tạm dừng, thay đổi âm lượng hay thu tab trong các bài phát nối tiếp.
+
+**Đo lại với hội thoại mới**
+
+Dữ liệu [Kiki JLPT](https://github.com/abdatta/kiki-jlpt/tree/d5614e1b70c57d9ea008f09bd7d6b7ea52598625/curated) gồm hội thoại tiếng Nhật tổng hợp hai giọng. Đối chiếu với trường `text[].japanese` theo đúng mã bài ở `curated/sets/set-02.json`. Không đóng gói tệp âm thanh hay mô hình vào tiện ích.
+
+```bash
+# Đặt CHROMIUM, M2M_DIR và sense như trong phần tái hiện.
+work=$(mktemp -d)
+base=https://raw.githubusercontent.com/abdatta/kiki-jlpt/d5614e1b70c57d9ea008f09bd7d6b7ea52598625/curated/audio/set-02
+files=()
+for id in 20260525T213201Z-fztc4b-convo-21 20260630T085023Z-evotis-convo-08 \
+          20260713T013707Z-egqgu4-convo-19 20260525T213201Z-fztc4b-convo-27 \
+          20260710T045109Z-zj93kc-convo-08 20260713T013707Z-egqgu4-convo-07 \
+          20260713T013707Z-egqgu4-convo-16
+do
+  curl -fSL "$base/set-02-$id.wav" -o "$work/$id.wav" || exit 1
+  ffmpeg -loglevel error -i "$work/$id.wav" -c:a libopus -cluster_time_limit 1000 "$work/$id.webm" || exit 1
+  files+=("$work/$id.webm")
+done
+WAIT_READY=1 FIRST_ONSETS_MS=251,185,160 REPORT="$work/video.json" \
+  node tests/youtube_autoplay.chrome.cjs "$sense" "${files[@]:0:3}"
+WAIT_READY=1 FIRST_ONSETS_MS=1342,190,279,242 REPORT="$work/next.json" \
+  node tests/youtube_autoplay.chrome.cjs "$sense" "${files[@]:3}"
+python3 tests/score_live.py --playlist "$work"/video.json{,.1.json,.2.json} "$work"/next.json{,.1.json,.2.json,.3.json}
+```
+
+Trên từng WAV, lấy thời điểm kết thúc khoảng lặng đầu tiên với `ffmpeg -i file.wav -af silencedetect=n=-40dB:d=0.06 -f null -`. `FIRST_ONSETS_MS` kiểm tra độ lệch mốc mở đầu dưới 500 ms và tính trễ theo mốc tham chiếu. Cần đối chiếu nội dung riêng, đặc biệt nếu chỉ những tiếng đệm như “xin lỗi” được dịch kịp. Dùng `MAX_FIRST_LAG_MS=1000 MAX_LAG_MS=1000 REQUIRE_TRANSLATION=1` để dừng tại lần trượt đầu tiên. `WAIT_READY=1` chỉ chờ bộ nghe và bộ dịch sẵn sàng trước khi mở video đầu tiên, bỏ biến này để đo khởi động nguội. Mỗi video sau mở ngay, phải dùng lại tài liệu offscreen và không can thiệp phát video. Lệnh chấm cả danh sách trả về mã 1 khi có bất kỳ dòng nào thiếu hoặc trễ, vẫn in kết quả từng bài. Tệp báo cáo kế tiếp mang hậu tố `.1.json`, `.2.json`, v.v.
+
+**Kiểm tra dịch vụ.** Thử trực tiếp URL video bGSIxgnNITk trên Chrome với tiện ích 2.2.4 trong và ngoài sandbox đều dừng tại ERR_TUNNEL_CONNECTION_FAILED. Proxy trả HTTP 403 CONNECT cho www.youtube.com và huggingface.co. Bản nháp quyền mạng Cloud đã có các tên miền cần thiết. Phiên chạy vẫn chỉ được phép kết nối nhóm máy chủ gói phần mềm. Chưa đo được trên video đó và chưa kiểm tra được quyền tài khoản Hugging Face.
 
 #### Kết quả và giới hạn của 2.2.3
 

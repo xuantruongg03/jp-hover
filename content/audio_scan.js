@@ -11,6 +11,8 @@ class AudioTranscriptScan {
     this.rows = [];
     this.frames = [];
     this.preRoll = [];
+    this.levels = [];
+    this.levelSum = this.levelCount = this.noiseGate = 0;
     this.sense = timeline.overlay.config.whisperBrowserModel === 'sense-ja';
     this.samples = this.quiet = 0;
     this.threshold = Math.max(0.003, Number(timeline.overlay.config.whisperSilenceThreshold) || 0.012);
@@ -109,6 +111,20 @@ class AudioTranscriptScan {
     }
   }
 
+  // A room mic can stay above the fixed release threshold between speakers.
+  // Estimate the floor from the quietest 160 ms in the last ~6 s. Require
+  // clear contrast with speech and cap the gate so soft voices survive.
+  observeNoise(rms) {
+    this.levelSum += rms;
+    if (++this.levelCount < 8) return;
+    this.levels.push(this.levelSum / this.levelCount);
+    this.levelCount = this.levelSum = 0;
+    if (this.levels.length > 38) this.levels.shift();
+    const floor = Math.min(...this.levels);
+    const loud = Math.max(...this.levels);
+    this.noiseGate = loud > 8 * floor ? Math.min(floor * 2.2, this.threshold * 1.5, loud * 0.1) : 0;
+  }
+
   async consume(audio, start) {
     const left = audio.getChannelData(0);
     const right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : null;
@@ -122,9 +138,11 @@ class AudioTranscriptScan {
       }
       this.cursor = start + (i + frame.length) / 16000;
       const rms = ZynoAudioUtils.computeRms(frame);
-      const release = this.sense ? this.threshold * 0.23 : this.threshold;
+      const dialogue = this.automatic && this.sense;
+      if (dialogue) this.observeNoise(rms);
+      const release = this.sense ? Math.max(this.threshold * 0.23, this.noiseGate) : this.threshold;
       if (!this.samples) {
-        if (rms < this.threshold) {
+        if (rms < Math.max(this.threshold, this.noiseGate * 1.3)) {
           // Keep weak initial consonants, even across contiguous packets.
           this.preRoll.push({ frame, rms });
           if (this.preRoll.length > 14) this.preRoll.shift();
@@ -146,7 +164,6 @@ class AudioTranscriptScan {
       this.quiet = rms >= release ? 0 : this.quiet + frame.length;
       // Buffered conversation has enough context to keep short hesitations
       // together, then cut at a breath instead of in the middle of a word.
-      const dialogue = this.automatic && this.sense;
       // The onset includes up to 280 ms of look-behind for the encoder.
       // Do not count that padding as speech when choosing a pause length.
       const speech = Math.round((this.cursor - this.speechStart) * 16000) - this.quiet;

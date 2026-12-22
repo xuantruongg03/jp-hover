@@ -113,3 +113,17 @@ test('YouTube startup is restricted to local mode and a real watch-page origin',
   for (const settings of [{ enabled:false }, { whisperAutoYouTube:false }, { whisperUseTimeline:false },
     { whisperPreset:'server' }, { whisperBrowserTranslation:'online' }]) assert.equal(autoYouTubeEnabled(settings), false);
 });
+
+test('an initial burst of short WebM clusters preserves opening speech with a bounded packet count', () => {
+  const { buffer, request } = player();
+  buffer.timestampOffset = 0;
+  const cluster = ms => [31, 67, 182, 117, 0x88, 0xe7, 0x82, ms >> 8, ms & 255, 13, 12, 11, 10];
+  const chunks = Array.from({ length: 129 }, (_, i) => cluster(i * 500));
+  buffer.appendBuffer(Uint8Array.from([26, 69, 223, 163, ...chunks.slice(0, 60).flat()]));
+  assert.equal(request(0).start, 0);
+  assert.equal(request(5.1).start, 5);
+  assert.equal(request(29.5).start, 29.5);
+  buffer.appendBuffer(Uint8Array.from(chunks.slice(60).flat()));
+  assert.equal(request(0).start, 0.5);
+  assert.equal(request(64).start, 64);
+});

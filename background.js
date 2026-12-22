@@ -4,7 +4,7 @@
 try {
   importScripts('constant.js');
 } catch (e) {}
-if (typeof importScripts === 'function') importScripts('utils/lexicon.js', 'utils/phrase_translation.js', 'offscreen/audio_utils.js');
+if (typeof importScripts === 'function') importScripts('utils/lexicon.js', 'data/dictionary_expanded.js', 'data/dictionary.js', 'utils/phrase_translation.js', 'offscreen/audio_utils.js');
 const lookupOffline = globalThis.JpLexicon?.createReader();
 
 const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFAULT_SETTINGS)
@@ -206,16 +206,21 @@ function stopLiveCaption(error = '') {
 
 function releaseAutoDocument(documentId) {
   return changeCaptionSession(() => {
-    if (documentId && liveCaptionState.autoDocument === documentId) return stopSession();
+    if (documentId && liveCaptionState.autoDocument === documentId) return stopSession('', true);
   });
 }
 
-async function stopSession(error = '') {
+async function stopSession(error = '', leavingVideo = false) {
   const previousTabId = liveCaptionState.tabId;
+  let retained = false;
   try {
-    await chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_STOP_CAPTURE' }).catch(() => {});
+    // A manual stop or a failed capture must always release the engine.
+    const keepWarm = Boolean(leavingVideo && liveCaptionState.autoDocument && liveCaptionState.timelineOnly &&
+      !error && shouldStandBy((await chrome.storage.local.get('jpSettings')).jpSettings));
+    const stopped = await chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_STOP_CAPTURE', keepWarm });
+    retained = keepWarm && stopped?.retained === true;
   } catch (_) {}
-  await closeOffscreenDocumentIfOpen();
+  if (!retained) await closeOffscreenDocumentIfOpen();
 
   liveCaptionState.active = false;
   liveCaptionState.autoDocument = null;
@@ -271,7 +276,7 @@ async function startSession(tabId, overrideConfig, auto) {
       }
     }
   }
-  if (liveCaptionState.active) await stopSession();
+  if (liveCaptionState.active) await stopSession('', Boolean(auto));
   const config = {
     whisperPreset: savedSettings.whisperPreset || 'browser',
     whisperBrowserModel: savedSettings.whisperBrowserModel || 'tiny',
@@ -585,7 +590,10 @@ chrome.commands.onCommand.addListener((command) => {
 
 chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
   if (tabId === liveCaptionState.tabId && liveCaptionState.timelineOnly && change.url &&
-      !JPConstants.youtubeWatchId(change.url)) stopLiveCaption();
+      !JPConstants.youtubeWatchId(change.url)) {
+    if (liveCaptionState.autoDocument) releaseAutoDocument(liveCaptionState.autoDocument);
+    else stopLiveCaption();
+  }
   // Start reading the installed model while the page itself is loading.
   // This does not create a caption session or access media in the tab.
   if (!tab.active || (!change.url && change.status !== 'loading') ||
@@ -622,7 +630,8 @@ function prepareLocalModels(requireOptIn) {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   if (liveCaptionState.active && liveCaptionState.tabId === tabId) {
-    stopLiveCaption();
+    if (liveCaptionState.autoDocument) releaseAutoDocument(liveCaptionState.autoDocument);
+    else stopLiveCaption();
   }
 });
 
@@ -692,7 +701,10 @@ async function translateLiveCaptionText(text, sourceLang, targetLang, config = {
     const session = liveCaptionState.startedAt;
     try {
       const jaVi = sourceLang === 'ja' && targetLang === 'vi';
-      const phrase = jaVi && globalThis.translatePhrase?.(clean);
+      let phrase = jaVi && globalThis.translatePhrase?.(clean);
+      if (!phrase && jaVi && lookupOffline && globalThis.translatePhrase?.nounQuestion && /は\s*(?:どこですか[。?？]?|[?？])$/u.test(clean)) {
+        phrase = await globalThis.translatePhrase.nounQuestion(clean, standaloneGloss).catch(() => '');
+      }
       if (phrase) {
         const out = { translatedText: phrase, provider: 'Mẫu câu' };
         setLiveTranslationCache(cacheKey, out);
