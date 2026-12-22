@@ -116,11 +116,26 @@ class YouTubeCaptions {
     // model. The media clock never stops while the request is in progress.
     this.waitUntil = Date.now() + 450;
     const read = track => YouTubeCaptions.read(track, video.duration, request.signal);
-    Promise.all([read(source), read(target)]).then(([cues, paired]) => {
-      if (request.signal.aborted || this.video !== video || id !== JPConstants.youtubeWatchId(location.href)) return;
-      this.waitUntil = 0;
-      if (cues.length) this.bundle = { cues, paired, language: source.lang, automatic: source.automatic, translated };
-      this.onReady();
+    // Don't block a usable original for the 4 s network timeout of a
+    // second language. Give a paired response a short grace period, then
+    // start local translation. Replace it only with a valid late track.
+    const primary = read(source), secondary = read(target);
+    primary.then(async cues => {
+      const publish = paired => {
+        if (request.signal.aborted || this.video !== video || id !== JPConstants.youtubeWatchId(location.href)) return;
+        this.waitUntil = 0;
+        if (cues.length) this.bundle = { cues, paired, language: source.lang, automatic: source.automatic, translated };
+        this.onReady();
+      };
+      if (!cues.length || !target) return publish([]);
+      let timer;
+      const early = await Promise.race([secondary, new Promise(resolve => { timer = setTimeout(resolve, 120); })]);
+      clearTimeout(timer);
+      publish(early || []);
+      if (!early) {
+        const late = await secondary;
+        if (late.length) publish(late);
+      }
     });
     return null;
   }

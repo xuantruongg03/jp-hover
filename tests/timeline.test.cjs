@@ -188,3 +188,20 @@ test('short breaths keep the last subtitle steady, but seeks and long silence cl
   timeline.tick();
   assert.equal(events.at(-1), 'silence');
 });
+
+test('align split captions in either direction without losing an aligned translation or spanning silence', () => {
+  const { timeline } = setup();
+  const row = (start, end, text) => ({ start, end, text });
+  const originals = [row(0, 4, '初めまして。田中です。'), row(4, 6, '次は'), row(6, 8, '東京です。'),
+    row(10, 14, '違う'), row(15, 20, '終わり'), row(21, 24, '空行')];
+  const pairs = [row(0, 2, 'Rất vui được gặp bạn.'), row(2.1, 4, 'Tôi là Tanaka.'),
+    row(4, 8, 'Ga tiếp theo là Tokyo.'), row(10, 11, 'A'), row(13, 14, 'B'),
+    row(15, 15.4, 'Intro'), row(15.45, 20, 'Hết.'), row(21, 22.5, ''), row(22.5, 24, 'Dở dang')];
+  timeline.constructor.alignTracks(originals, pairs, 'Phụ đề gốc');
+  assert.deepEqual(originals.map(row => row.result?.translatedText), [
+    'Rất vui được gặp bạn. Tôi là Tanaka.', 'Ga tiếp theo là Tokyo.', 'Ga tiếp theo là Tokyo.',
+    undefined, 'Hết.', undefined
+  ]);
+  assert.equal(originals[2].start, 6);
+  assert.equal(originals[1].end, 6);
+});

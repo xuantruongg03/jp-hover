@@ -79,3 +79,19 @@ test('shopping and item lists retain all nouns, acknowledgements and unfinished 
     ['魚と野菜が入っていません。', ''], ['卵とパンを買っていません。', '']
   ]) assert.equal(translate(source), expected, source);
 });
+
+test('spoken fragments and actions keep tense, the selected activity, and unfinished lists', () => {
+  for (const [source, expected] of [
+    ['あなたは昼食は？', 'Bữa trưa của bạn thì sao?'],
+    ['朝ご飯は、えっと。', 'Bữa sáng…'],
+    ['それとパンを一緒に。', 'Cái đó cùng với bánh mì…'],
+    ['食べてきました。', 'Đã ăn rồi.'],
+    ['買ってきた？', 'Bạn đã mua rồi à?'],
+    ['三食。', '3 bữa.'], ['三色。', ''],
+    ['０１２３４５。', '012345'],
+    ['そこで食べたものが一番美味しかった。', 'Món đã ăn ở đó là ngon nhất.'],
+    ['京都に行ってよかったです。', 'Tôi thấy mừng vì đã đến Kyoto.'],
+    ['本と。', 'Sách và…'], ['どこかに行ってよかった。', ''],
+    ['会社で見た人が一番面白かった。', ''], ['飲んできませんでした。', '']
+  ]) assert.equal(translate(source), expected, source);
+});

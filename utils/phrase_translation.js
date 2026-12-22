@@ -141,7 +141,60 @@
     return sentence(prefix + names, question);
   }
 
+  // A pause mid-list or after a topic marker is common in spontaneous
+  // speech. Keep its continuation visible, without guessing the next verb.
+  function fragment(phrase, question) {
+    const topic = /^(?:(私|僕|わたし|ぼく|あなた)は、?)?(朝|昼|夜|朝食|昼食|夕食|朝ご飯|昼ご飯|晩ご飯)は(?:、?えっ?と)?$/u.exec(phrase);
+    if (topic) {
+      const who = !topic[1] ? '' : topic[1] === 'あなた' ? 'bạn' : 'tôi';
+      const time = { 朝: 'Buổi sáng', 昼: 'Buổi trưa', 夜: 'Buổi tối' }[topic[2]];
+      let label = time || sentence(objects.get(topic[2]), false).slice(0, -1);
+      if (who) label += time ? (question ? ' của ' : ' thì ') + who : ' của ' + who;
+      return label + (question ? ' thì sao?' : '…');
+    }
+    if (question) return '';
+    const list = /^(?:(?:えっ?と|こう)、)?(.+?)と$/u.exec(phrase);
+    if (list && itemName(list[1])) return sentence(itemName(list[1]) + ' và', false).slice(0, -1) + '…';
+    const together = /^(?:(これ|それ|あれ)と、?)?(.+?)(?:を|と)?一緒に$/u.exec(phrase);
+    if (together && itemName(together[2])) {
+      const first = together[1] ? objects.get(together[1]) + ' cùng với ' : 'cùng với ';
+      return sentence(first + itemName(together[2]), false).slice(0, -1) + '…';
+    }
+    const meals = /^(?:(?:そう)?で、?すね、?)?([一二三四五六七八九1-9])食$/u.exec(phrase);
+    if (meals) return (phrase.startsWith('そう') ? 'Đúng vậy, ' : '') + hours.get(meals[1]) + ' bữa.';
+    return '';
+  }
+
+  function spokenVerb(phrase, question) {
+    const returned = /^(食べて|飲んで|買って|読んで|見て|聞いて)(?:きた|来た|きました|来ました)(か|よ|ね)?$/u.exec(phrase);
+    if (returned) {
+      const ask = question || returned[2] === 'か';
+      return sentence((ask ? 'bạn ' : '') + 'đã ' + ongoing.get(returned[1]) +
+        (ask ? ' rồi à' : returned[2] === 'ね' ? ' rồi nhỉ' : ' rồi'), ask);
+    }
+    // Distinguish the activity at a place from the place itself.
+    const event = /^(?:(うん|はい)、?)?(ここ|そこ|あそこ|学校|会社|日本|東京|大阪|京都)で(やった|した|見た|食べた|買った)(これ|それ|あれ|こと|もの|の)が(?:一番|1番)(.+?)かった(?:です)?$/u.exec(phrase);
+    if (event && adjectives.has(event[5])) {
+      const verb = { やった: 'làm', した: 'làm', 見た: 'xem', 食べた: 'ăn', 買った: 'mua' }[event[3]];
+      const noun = /^(やった|した)$/u.test(event[3]) ? 'việc' : event[3] === '食べた' ? 'món' : 'thứ';
+      const which = { これ: ' này', それ: ' đó', あれ: ' kia' }[event[4]] || '';
+      const yes = event[1] === 'うん' ? 'ừ, ' : event[1] ? 'vâng, ' : '';
+      const description = verb === 'làm' && which ? verb + ' ' + noun + which : noun + which + ' đã ' + verb;
+      return sentence(yes + description + ' ở ' + places.get(event[2]) +
+        ' là ' + adjectives.get(event[5]) + ' nhất', question);
+    }
+    const relief = /^(?:あ{1,3}、?)?(ここ|そこ|あそこ|日本|東京|大阪|京都)(?:は|に)(行って|来て|戻って)(?:よかった|良かった)(?:なあ?)?(と思ったり|と思いました|です)?(、?あとは)?$/u.exec(phrase);
+    if (relief && !question) {
+      const action = relief[2] === '戻って' ? 'quay lại' : 'đến';
+      const text = 'Tôi thấy mừng vì đã ' + action + ' ' + places.get(relief[1]);
+      return text + (relief[4] ? ', rồi còn…' : relief[3] === 'と思ったり' ? '…' : '.');
+    }
+    return '';
+  }
+
   function conversation(phrase, question) {
+    const spoken = fragment(phrase, question) || spokenVerb(phrase.replace(/こここで/gu, 'ここで'), question);
+    if (spoken) return spoken;
     const items = itemPhrase(phrase, question);
     if (items) return items;
     const clock = clockPhrase(phrase, question);
@@ -167,6 +220,9 @@
     const phrase = clean.replace(/\s+/gu, '').replace(/[。?!]+$/u, '');
     if (!phrase || phrase.length > 64) return '';
     if (fixed.has(phrase)) return fixed.get(phrase);
+    // Pure digit strings (codes and telephone numbers) must retain all
+    // digits including leading zeroes instead of going through generation.
+    if (/^\d[\d-]{2,22}\d$/u.test(phrase)) return phrase;
     const spoken = conversation(phrase, question) || withResponses(phrase, question);
     if (spoken) return spoken;
     const lead = /^(?:(?:えー?と?|あの|まあ|うーん)[、?]?)?(?:(じゃあ?|では|それじゃあ?)(?:さあ?|ね)?、?)?([ぁ-ヿ一-龯]+)$/u.exec(phrase);

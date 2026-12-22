@@ -19,7 +19,14 @@ benchmark(async ({ ctx, sw }) => {
     return s.whisperDirection === 'ja-vi' && s.whisperBrowserModel === 'sense-ja' &&
       s.whisperBrowserTranslation === 'phrases';
   });
+  const standby = page.locator('#opt-standby');
+  assert.equal(await standby.isChecked(), false);
+  await standby.evaluate(el => el.click());
+  await page.waitForFunction(async () => (await chrome.storage.local.get('jpSettings')).jpSettings.whisperStandby);
   await page.reload();
+  await page.waitForFunction(() => document.querySelector('#opt-standby').checked);
+  await standby.evaluate(el => el.click());
+  await page.waitForFunction(async () => !(await chrome.storage.local.get('jpSettings')).jpSettings.whisperStandby);
   await page.waitForFunction(() => document.querySelector('#whisper-browser-model').value === 'sense-ja');
   assert.equal(await direction.isDisabled(), true);
   assert.equal(await mode.inputValue(), 'phrases');

@@ -25,12 +25,20 @@ async function main() {
     await setup.locator('#files').setInputFiles(['model.int8.onnx', 'tokens.txt'].map(n => path.resolve(modelDir, n)));
     await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Đã lưu'));
     await require('./import_translation.cjs')(setup);
-    await sw.evaluate(async () => {
+    await sw.evaluate(async standby => {
       const { jpSettings } = await chrome.storage.local.get('jpSettings');
       await chrome.storage.local.set({ jpSettings: { ...jpSettings, whisperBrowserModel: 'sense-ja',
-        whisperShowFurigana: false, whisperBrowserTranslation: 'local', whisperDirection: 'ja-vi' } });
-    });
+        whisperStandby: standby, whisperShowFurigana: false, whisperBrowserTranslation: 'local', whisperDirection: 'ja-vi' } });
+    }, Boolean(process.env.STANDBY_MS));
     await setup.close();
+    if (process.env.STANDBY_MS) {
+      await new Promise(resolve => setTimeout(resolve, Number(process.env.STANDBY_MS)));
+      const before = await sw.evaluate(async () => ({
+        loaded: (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length,
+        captures: (await chrome.tabCapture.getCapturedTabs()).length, active: liveCaptionState.active
+      }));
+      assert.deepEqual(before, { loaded: 1, captures: 0, active: false });
+    }
     const page = await ctx.newPage();
     page.on('pageerror', err => console.error(err.message));
     if (!online && process.env.BROWSE_MS) {
@@ -74,7 +82,7 @@ async function main() {
         const record = () => {
           const original = root.querySelector('#jp-lc-primary')?.textContent;
           const sub = root.querySelector('#jp-lc-secondary');
-          if (!original || !sub || !/[ぁ-ヿ一-龯]/u.test(original)) {
+          if (!original || !sub || !/[ぁ-ヿ一-龯0-9０-９]/u.test(original)) {
             if (lines.length) clearedAt ??= video.currentTime;
             return;
           }
@@ -132,7 +140,12 @@ async function main() {
       timelineOnly: liveCaptionState.timelineOnly, active: liveCaptionState.active,
       captures: (await chrome.tabCapture.getCapturedTabs()).length
     }));
-    const report = JSON.stringify({ ...result, ...state }, null, 2);
+    const first = result.lines[0];
+    const firstLagMs = Number.isFinite(first?.translatedAt) && Number.isFinite(first.start)
+      ? Math.round((first.translatedAt - first.start) * 1000) : null;
+    const report = JSON.stringify({ ...result, ...state, firstLagMs,
+      standbyMs: Number(process.env.STANDBY_MS || 0), browseMs: Number(process.env.BROWSE_MS || 0)
+    }, null, 2);
     if (process.env.REPORT) fs.writeFileSync(process.env.REPORT, report + '\n');
     console.log(report);
     assert.equal(state.captures, 0);
@@ -147,6 +160,10 @@ async function main() {
     if (process.env.REFERENCES) {
       const expected = JSON.parse(fs.readFileSync(process.env.REFERENCES, 'utf8'));
       assert.deepEqual(result.lines.map(line => [line.original.replace(/[。？]$/u, ''), line.translation]), expected);
+    }
+    if (process.env.MAX_FIRST_LAG_MS) {
+      assert.ok(firstLagMs !== null && firstLagMs >= 0 && firstLagMs < Number(process.env.MAX_FIRST_LAG_MS)
+        && first.translatedAt < first.end, 'Missed first translation deadline');
     }
     if (process.env.EXPECT_LINES) assert.equal(result.lines.length, Number(process.env.EXPECT_LINES));
     if (process.env.REQUIRE_TRANSLATION) assert.ok(result.lines.every(line => line.translation));

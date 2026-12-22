@@ -173,22 +173,12 @@ class AudioTranscriptScan {
     // Do not queue an hour of catch-up work after a seek or a slow cold start.
     if (!this.video.paused && this.video.currentTime > end + 0.2 && !this.keepOpening(start)) return;
     const samples = ZynoAudioUtils.concatFloat32Arrays(frames);
-    const bytes = new Uint8Array(Int16Array.from(samples, x => Math.round(Math.max(-1, Math.min(1, x)) * 32767)).buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    const pcm = btoa(binary);
-    let result;
-    do {
-      if (!this.video.paused && this.video.currentTime > end + 0.2 && !this.keepOpening(start)) return;
-      result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm });
-      if (result?.retry) await this.wait(80);
-      if (this.done) return;
-    } while (result?.retry);
-    if (!result || result.cancelled || result.error) throw new Error(result?.error || 'Phiên nhận diện đã dừng.');
-    if (!result.text) return;
+    const result = await this.recognize(samples, start, end);
+    if (!result?.text || this.done) return;
     const language = this.timeline.direction === 'auto'
       ? (/^(vi|vietnamese)$/i.test(result.language) ? 'vi' : 'ja') : this.timeline.direction.split('-')[0];
     const inputStart = this.cursor - samples.length / 16000;
+    const firstRow = this.rows.length;
     let from = start, index = 0;
     for (const point of result.boundaries || []) {
       const at = inputStart + point.seconds;
@@ -201,10 +191,94 @@ class AudioTranscriptScan {
       from = at;
     }
     this.rows.push({ start: from, end, text: result.text.slice(index).trim(), language, recoveredBy: result.recoveredBy });
+    // Publish immediately. A second pass must never block this cue.
     this.timeline.tick();
     this.timeline.overlay.syncControlsUI();
-    // CaptionTimeline translates independently in playback order. A cold
-    // translator (including a model download) must never stall recognition.
+    const previous = this.context;
+    this.context = null;
+    if (!this.automatic || !this.sense || language !== 'ja' || this.done || this.seeked ||
+        this.rows.length !== firstRow + 1 || start < this.video.currentTime + 3) return;
+    const current = this.context = { row: this.rows[firstRow], inputStart, samples };
+    if (previous && previous.row === this.rows[firstRow - 1]) await this.refine(previous, current);
+  }
+
+  async recognize(samples, start, end) {
+    const bytes = new Uint8Array(Int16Array.from(samples, x => Math.round(Math.max(-1, Math.min(1, x)) * 32767)).buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    const pcm = btoa(binary);
+    let result;
+    do {
+      if (!this.video.paused && this.video.currentTime > end + 0.2 && !this.keepOpening(start)) return;
+      result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm });
+      if (result?.retry) await this.wait(80);
+      if (this.done) return;
+    } while (result?.retry);
+    if (!result || result.cancelled || result.error) throw new Error(result?.error || 'Phiên nhận diện đã dừng.');
+    return result;
+  }
+
+  // Listen across a pause when the first pass isolated a very short word
+  // group. Keep only the previous PCM block. A real time gap is preserved
+  // so that the second pass can be split at the original acoustic onset.
+  async refine(previous, current) {
+    const a = previous.row, b = current.row;
+    const lead = () => (a.start - this.video.currentTime) / Math.max(1, this.video.playbackRate || 1);
+    if (lead() < 3 || b.start - a.end > 1.25 || Math.min(a.end - a.start, b.end - b.start) > 2 ||
+        (globalThis.translatePhrase?.(a.text) && globalThis.translatePhrase?.(b.text))) return;
+    const offset = Math.round((current.inputStart - previous.inputStart) * 16000);
+    const length = offset + current.samples.length;
+    if (offset <= 0 || length > 6.95 * 16000) return;
+    const pair = new Float32Array(length);
+    pair.set(previous.samples.subarray(0, offset));
+    pair.set(current.samples, offset);
+    let result;
+    try { result = await this.recognize(pair, a.start, b.end); } catch (_) { return; }
+    if (this.done || this.seeked || this.video.seeking || lead() < 0.4 || !result?.text) return;
+    const split = b.start - previous.inputStart;
+    const cut = result.offsets?.find(t => t.seconds >= split - 0.12);
+    if (!cut?.index || cut.seconds > split + 0.36 || cut.index >= result.text.length) return;
+    const candidate = [result.text.slice(0, cut.index).trim(), result.text.slice(cut.index).trim()];
+    for (const [i, original] of [a, b].entries()) {
+      const next = candidate[i];
+      // Keep a trusted standalone reading. A replacement needs both an
+      // acoustic match and a complete local parse, never just a shared prefix.
+      if (original.segment || globalThis.translatePhrase?.(original.text) ||
+          !AudioTranscriptScan.related(original.text, next, i === 1 ? a.text : '')) continue;
+      const translatedText = globalThis.translatePhrase?.(next);
+      if (!translatedText) continue;
+      const revised = { start: original.start, end: original.end, text: next, language: 'ja',
+        recoveredBy: 'SenseVoice · ngữ cảnh', result: { translatedText, provider: 'Mẫu câu' } };
+      const index = this.rows.indexOf(original);
+      if (index < 0) continue;
+      this.rows[index] = revised;
+      if (original === b) current.row = revised;
+    }
+    if (!this.done) this.timeline.tick();
+  }
+
+  static related(first, second, previous = '') {
+    const clean = t => t.normalize('NFKC').replace(/[\s\p{P}]/gu, '');
+    const a = clean(first), b = clean(second);
+    if (a.length < 3 || b.length < 3 || Math.max(a.length, b.length) > 48 || a === b) return false;
+    // Bounded edit distance. Allow a misheard character and filler, but
+    // never replace a number, polarity or a wholly different utterance.
+    const facts = value => value.match(/[零一二三四五六七八九十百千\d]|ない|ません|なかった/gu)?.join('') || '';
+    if (facts(a) !== facts(b)) return false;
+    let costs = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) {
+        next.push(Math.min(next[j - 1] + 1, costs[j] + 1, costs[j - 1] + (a[i - 1] !== b[j - 1])));
+      }
+      costs = next;
+    }
+    if (costs[b.length] <= Math.max(1, Math.floor(Math.max(a.length, b.length) / 3))) return true;
+    // In a continued list, an item just named in the previous cue is
+    // independent evidence. Allow one extra character error only then.
+    const repeated = /^([ぁ-ヿ一-龯]{4,12})と$/u.exec(b);
+    return !!repeated && a.endsWith('と') && a.length >= 4 &&
+      clean(previous).includes(repeated[1]) && costs[b.length] === 2;
   }
 
   wait(ms) {
@@ -217,6 +291,7 @@ class AudioTranscriptScan {
   cancel(message = '') {
     if (this.done) return;
     this.done = true;
+    this.context = null;
     this.abort.abort();
     clearTimeout(this.timeout);
     this.wake?.();

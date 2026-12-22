@@ -66,6 +66,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const browserDevice = document.getElementById('whisper-browser-device');
   const browserTranslation = document.getElementById('whisper-browser-translation');
   const optYouTubeTranslation = document.getElementById('opt-youtube-translation');
+  const optStandby = document.getElementById('opt-standby');
   const optAutoYouTube = document.getElementById('opt-auto-youtube');
   const optWhisperTimeline = document.getElementById('opt-whisper-timeline');
   const optPreloadTranslation = document.getElementById('opt-whisper-preload');
@@ -234,6 +235,7 @@ document.addEventListener('DOMContentLoaded', () => {
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
     whisperAutoYouTube: true,
+    whisperStandby: false,
     whisperYouTubeTranslation: false,
     whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
@@ -369,6 +371,7 @@ document.addEventListener('DOMContentLoaded', () => {
     browserTranslation.value = currentSettings.whisperBrowserTranslation;
     optPreloadTranslation.checked = currentSettings.whisperPreloadTranslation === true;
     optYouTubeTranslation.checked = currentSettings.whisperYouTubeTranslation === true;
+    optStandby.checked = currentSettings.whisperStandby === true;
     optAutoYouTube.checked = currentSettings.whisperAutoYouTube !== false;
     optWhisperTimeline.checked = currentSettings.whisperUseTimeline !== false;
     if (whisperEndpointInput) whisperEndpointInput.value = currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions';
@@ -438,6 +441,8 @@ document.addEventListener('DOMContentLoaded', () => {
   function syncWhisperOptions() {
     const browser = selectWhisperPreset.value === 'browser';
     const sense = browser && browserModel.value === 'sense-ja';
+    optStandby.disabled = !sense || !optWhisperTimeline.checked || !optAutoYouTube.checked ||
+      browserTranslation.value === 'online';
     const fixed = sense || (browser && browserTranslation.value === 'phrases');
     if (fixed) selectWhisperDirection.value = 'ja-vi';
     const japanese = selectWhisperDirection.value === 'ja-vi';
@@ -814,6 +819,7 @@ document.addEventListener('DOMContentLoaded', () => {
       whisperBrowserTranslation: browserTranslation.value,
       whisperUseTimeline: optWhisperTimeline.checked,
       whisperAutoYouTube: optAutoYouTube.checked,
+      whisperStandby: optStandby.checked,
       whisperYouTubeTranslation: optYouTubeTranslation.checked,
       whisperPreloadTranslation: optPreloadTranslation.checked,
       whisperEndpoint: whisperEndpointInput ? whisperEndpointInput.value.trim() : (currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions'),
@@ -880,7 +886,7 @@ document.addEventListener('DOMContentLoaded', () => {
     optReading, optKatakana, optRomaji, optHanviet, optMeaning, optKanjiBreakdown, optOnKunRule,
     optPitchAccent, optVisualHighlight, optSelectionTranslate, optOnlineFallback, optAutoAudio,
     optSubtitleHover, optAutoPauseHover, optAnkiEnabled,
-    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline, optAutoYouTube, optYouTubeTranslation, optPreloadTranslation,
+    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline, optAutoYouTube, optStandby, optYouTubeTranslation, optPreloadTranslation,
     optShowAnkiBtn, optShowCopyBtn, optShowLookupBtn, optShowPinBtn
   ].forEach(cb => {
     if (cb) cb.addEventListener('change', saveSettings);
@@ -893,7 +899,9 @@ document.addEventListener('DOMContentLoaded', () => {
       saveSettings();
     });
   }
-  optWhisperTranslate.addEventListener('change', syncWhisperOptions);
+  for (const toggle of [optWhisperTranslate, optWhisperTimeline, optAutoYouTube]) {
+    toggle.addEventListener('change', syncWhisperOptions);
+  }
   if (whisperEndpointInput) whisperEndpointInput.addEventListener('change', saveSettings);
   if (whisperModelInput) whisperModelInput.addEventListener('change', saveSettings);
   if (selectWhisperPreset) {

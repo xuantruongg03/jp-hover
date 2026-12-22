@@ -231,6 +231,56 @@ class CaptionTimeline {
     return this.useCues(cues, target?.cues, language);
   }
 
+  // A publisher may divide the same sentence differently across languages.
+  // Accept adjacent pieces only if their outer edges agree on both tracks.
+  // Keep the original source timestamps for seeking and sentence replay.
+  static alignTracks(rows, paired, provider) {
+    const matches = (start, end, first, last) => {
+      const tolerance = Math.min(0.35, (end - start) * 0.1);
+      return end > start && end - start <= 12 &&
+        Math.abs(start - first) <= tolerance && Math.abs(end - last) <= tolerance;
+    };
+    const adjacent = (end, start) => start >= end - 0.12 && start <= end + 0.45;
+    const assign = (row, text) => { row.result = { translatedText: text, provider }; };
+    let index = 0;
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      while (index < paired.length && paired[index].end <= row.start) index++;
+      let best = 0.6, candidate;
+      for (let i = index; i < paired.length && paired[i].start < row.end; i++) {
+        const target = paired[i];
+        if (!target.text) continue;
+        const overlap = Math.min(target.end, row.end) - Math.max(target.start, row.start);
+        const score = overlap / Math.max(row.end - row.start, target.end - target.start);
+        if (score >= best) { best = score; candidate = target; }
+        if (Math.abs(target.start - row.start) > 0.35 ||
+            Math.min(row.end - row.start, target.end - target.start) < 0.5) continue;
+        let joined = target.text;
+        for (let j = i + 1; j < paired.length && j <= i + 3; j++) {
+          const part = paired[j];
+          if (!part.text || !adjacent(paired[j - 1].end, part.start) || part.start >= row.end) break;
+          joined += ' ' + part.text;
+          if (joined.length > 500) break;
+          if (matches(row.start, row.end, target.start, part.end)) {
+            assign(row, joined);
+            break;
+          }
+        }
+        if (row.result) break;
+        for (let j = r + 1; j < rows.length && j <= r + 3; j++) {
+          if (!adjacent(rows[j - 1].end, rows[j].start) || rows[j].start >= target.end) break;
+          if (matches(target.start, target.end, row.start, rows[j].end)) {
+            for (let k = r; k <= j; k++) assign(rows[k], target.text);
+            r = j;
+            break;
+          }
+        }
+        if (row.result) break;
+      }
+      if (!row.result && candidate) assign(row, candidate.text);
+    }
+  }
+
   useCues(cues, paired, language) {
     const lastTarget = paired?.[paired.length - 1];
     if (this.lastCue === cues[cues.length - 1] && this.lastTargetCue === lastTarget && this.rows) return true;
@@ -250,22 +300,11 @@ class CaptionTimeline {
     }));
     // Prefer an aligned human subtitle over another inference or network call.
     // Do not pair by index: intro titles and missing lines shift entire tracks.
-    let index = 0;
-    if (paired?.length) for (const row of rows) {
-      while (index < paired.length && paired[index].endTime <= row.start) index++;
-      let best = 0.6;
-      for (let i = index; i < paired.length && paired[i].startTime < row.end; i++) {
-        const cue = paired[i];
-        const overlap = Math.min(cue.endTime, row.end) - Math.max(cue.startTime, row.start);
-        const score = overlap / Math.max(row.end - row.start, cue.endTime - cue.startTime);
-        if (score < best) continue;
-        const text = plainText(cue);
-        if (text && !globalThis.ZynoAudioUtils?.isCaptionLoop(text)) {
-          row.result = { translatedText: text, provider: this.youtubeTrack?.translated ? 'YouTube tự dịch' : 'Phụ đề gốc' };
-          best = score;
-        }
-      }
-    }
+    if (paired?.length) CaptionTimeline.alignTracks(rows, Array.from(paired, cue => {
+      const text = plainText(cue);
+      return { start: cue.startTime, end: cue.endTime,
+        text: globalThis.ZynoAudioUtils?.isCaptionLoop(text) ? '' : text };
+    }), this.youtubeTrack?.translated ? 'YouTube tự dịch' : 'Phụ đề gốc');
     this.use(rows, language);
     return true;
   }
@@ -454,6 +493,8 @@ class CaptionTimeline {
       session: this.session, direction: ja ? 'ja-vi' : 'vi-ja', sourceText: row.text,
       pending: !row.result && this.overlay.config.whisperShowTranslation !== false && row.text.length <= 500,
       recoveredBy: row.recoveredBy, recovered: this.opening === row, mediaKey: this.scanKey, start: row.start, end: row.end,
+      cueDelayMs: translated && !historyOnly && !this.video.seeking
+        ? Math.round(1000 * Math.max(0, this.video.currentTime - row.start)) : null,
       capturedAt: Date.now(), japaneseText: ja ? row.text : translated,
       vietnameseText: ja ? translated : row.text, translatedText: translated,
       translationProvider: result.provider, warning: result.warning

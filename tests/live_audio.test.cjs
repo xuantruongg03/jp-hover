@@ -37,6 +37,7 @@ async function capture(whisperUseTimeline = false, loading, config = {}, timelin
   class BrowserCaption {
     async load() { loads++; if (loading) await loading; }
     warmChrome() {}
+    resetTranslation() {}
     prepareTranslation() { warmups++; }
     transcribe(pcm) { return new Promise(resolve => jobs.push({ pcm, resolve })); }
     close() {}
@@ -386,4 +387,63 @@ test('reported repetition never reaches live delivery or buffered cues, next spe
   const response = send('OFFSCREEN_SCAN_PART', { pcm: 'AAA=' });
   jobs.at(-1).resolve({ text: loop });
   assert.equal((await response).text, '');
+});
+
+test('a second listening pass preserves cue boundaries and rejects unrelated words, quantities, polarity and late revisions', async () => {
+  const Scan = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../content/audio_scan.js'), 'utf8') +
+    '\nAudioTranscriptScan', { AbortController, location: { hostname: 'www.youtube.com' },
+      translatePhrase: require('../utils/phrase_translation.js') });
+  assert.ok(Scan.related('で、すね三色。', 'ですね三食'));
+  assert.ok(Scan.related('障姜焼と。', '生姜焼きと。', '生姜焼き弁当を買って。'));
+  assert.ok(!Scan.related('障姜焼と。', '生姜焼きと。', 'お弁当を買って。'));
+  assert.ok(!Scan.related('午前八時半', '午前九時半'));
+  assert.ok(!Scan.related('昨日朝ご飯を食べた', '昨日朝ご飯を食べなかった'));
+  assert.ok(!Scan.related('会社に行きます', '水を飲みます'));
+  const video = { currentTime: 0, duration: 40, playbackRate: 1 };
+  const scan = new Scan({ video, overlay: { config: {} }, tick() {} });
+  const first = { row: { start: 10, end: 11.5, text: 'で、すね三色。' }, inputStart: 10, samples: new Float32Array(24000).fill(1) };
+  const second = { row: { start: 12, end: 14, text: '本を読みました。' }, inputStart: 11.75, samples: new Float32Array(36000).fill(2) };
+  scan.rows = [first.row, second.row];
+  let calls = 0, seek = false;
+  scan.recognize = async pcm => {
+    calls++;
+    assert.equal(pcm[25600], 0);
+    assert.equal(pcm[28000], 2);
+    scan.seeked = seek;
+    return { text: 'ですね三食本を買いました。', offsets: [{ seconds: 1.99, index: 5 }] };
+  };
+  video.currentTime = 8;
+  await scan.refine(first, second);
+  assert.equal(calls, 0);
+  video.currentTime = 0;
+  seek = true;
+  await scan.refine(first, second);
+  assert.equal(scan.rows[0], first.row);
+  scan.seeked = seek = false;
+  await scan.refine(first, second);
+  assert.equal(scan.rows[0].result.translatedText, '3 bữa.');
+  assert.equal(scan.rows[0].start, 10);
+  assert.equal(scan.rows[0].end, 11.5);
+  assert.equal(scan.rows[1], second.row);
+});
+
+test('standby reuses only a matching model and releases idle workers when disabled or expired', async () => {
+  const config = { whisperPreset: 'browser', whisperBrowserModel: 'sense-ja', whisperDirection: 'ja-vi',
+    whisperBrowserDevice: 'auto', whisperUseTimeline: true, whisperBrowserTranslation: 'phrases' };
+  for (const mode of ['ready', 'release', 'expire', 'other']) {
+    const { send, loads, attached, expire } = await capture(true, undefined, config, true);
+    await send('OFFSCREEN_STOP_CAPTURE');
+    const prepare = () => send('OFFSCREEN_PREPARE_YOUTUBE', { config, extended: true });
+    await prepare();
+    await prepare();
+    assert.equal(loads(), 1);
+    assert.equal(attached(), false);
+    if (mode === 'release') await send('OFFSCREEN_RELEASE_STANDBY');
+    if (mode === 'expire') expire();
+    const next = mode === 'other' ? { ...config, whisperBrowserModel: 'tiny' } : config;
+    await send('OFFSCREEN_START_CAPTURE', { config: next, timelineOnly: true });
+    await send('OFFSCREEN_TIMELINE', { active: true, scanning: true });
+    assert.equal(loads(), mode === 'ready' ? 1 : 2, mode);
+    assert.equal(attached(), false);
+  }
 });

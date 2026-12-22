@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFA
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
     whisperAutoYouTube: true,
+    whisperStandby: false,
     whisperYouTubeTranslation: false,
     whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
@@ -504,6 +505,7 @@ chrome.runtime.onStartup.addListener(() => {
   chrome.storage.local.get(['jpSettings'], (res) => {
     const enabled = res && res.jpSettings ? res.jpSettings.enabled !== false : true;
     updateBadge(enabled);
+    if (shouldStandBy(res?.jpSettings)) prepareLocalModels(true);
   });
 });
 
@@ -513,6 +515,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.jpSettings && liveCaptionState.autoDocument &&
         !JPConstants.autoYouTubeEnabled(changes.jpSettings.newValue)) {
       releaseAutoDocument(liveCaptionState.autoDocument);
+    }
+    if (changes.jpSettings) {
+      const { oldValue, newValue } = changes.jpSettings;
+      if (shouldStandBy(newValue) && !shouldStandBy(oldValue)) prepareLocalModels(true);
+      if (shouldStandBy(oldValue) && !shouldStandBy(newValue)) {
+        chrome.runtime.sendMessage({ target: 'offscreen', action: 'OFFSCREEN_RELEASE_STANDBY' }).catch(() => {});
+      }
     }
     if (changes.jpSettings || changes.jpSavedWords) {
       chrome.storage.local.get(['jpSettings'], (res) => {
@@ -581,9 +590,19 @@ chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
   // This does not create a caption session or access media in the tab.
   if (!tab.active || (!change.url && change.status !== 'loading') ||
       !/^https:\/\/([a-z0-9-]+\.)*youtube\.com\/(?:watch|results)?(?:[?#]|$)/i.test(change.url || tab.url)) return;
-  changeCaptionSession(async () => {
+  prepareLocalModels(false);
+});
+
+function shouldStandBy(config) {
+  return config?.whisperStandby === true && config.whisperBrowserModel === 'sense-ja' &&
+    JPConstants.autoYouTubeEnabled(config);
+}
+
+function prepareLocalModels(requireOptIn) {
+  return changeCaptionSession(async () => {
     const { jpSettings } = await chrome.storage.local.get('jpSettings');
     if (liveCaptionState.active || !jpSettings || !JPConstants.autoYouTubeEnabled(jpSettings)) return;
+    if (requireOptIn && !shouldStandBy(jpSettings)) return;
     const prepareTranslation = jpSettings.whisperShowTranslation !== false &&
       !['online', 'phrases'].includes(jpSettings.whisperBrowserTranslation);
     if (jpSettings.whisperBrowserModel !== 'sense-ja' &&
@@ -591,14 +610,15 @@ chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
     await ensureOffscreenDocument();
     await chrome.runtime.sendMessage({
       target: 'offscreen', action: 'OFFSCREEN_PREPARE_YOUTUBE', prepareTranslation,
+      extended: shouldStandBy(jpSettings),
       config: {
         whisperBrowserModel: jpSettings.whisperBrowserModel || 'tiny',
         whisperBrowserDevice: jpSettings.whisperBrowserDevice || 'auto',
-        whisperDirection: jpSettings.whisperDirection || 'ja-vi'
+        whisperDirection: jpSettings.whisperBrowserModel === 'sense-ja' ? 'ja-vi' : jpSettings.whisperDirection || 'ja-vi'
       }
     });
-  });
-});
+  }).catch(() => {}); // The regular startup path can retry.
+}
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   if (liveCaptionState.active && liveCaptionState.tabId === tabId) {

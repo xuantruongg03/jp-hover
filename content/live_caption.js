@@ -759,6 +759,9 @@
           segment.displayMs ??= Math.max(0, Date.now() - segment.speechEndedAt);
           parts.push(`Trễ từ cuối đoạn ${segment.displayMs} ms`);
           this.metaLine.title = `Chờ nhận diện ${segment.queueMs} ms · Dịch ${segment.translationMs ?? '…'} ms`;
+        } else if (showTrans && Number.isFinite(segment.cueDelayMs)) {
+          this.metaLine.title = 'Bản dịch hiện sau mốc đầu câu ' + segment.cueDelayMs +
+            ' ms theo đồng hồ video. Khi tua, số này gồm cả phần đã bỏ qua.';
         } else this.metaLine.title = '';
         if (segment.translationProvider && showTrans) parts.push(segment.translationProvider);
         if (parts.length > 0) {

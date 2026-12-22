@@ -2,7 +2,9 @@
 
 ## Kết luận
 
-**Hội thoại tự do chưa đạt yêu cầu.** Trên Google Chrome 159, chế độ SenseVoice và Mẫu câu dịch đúng 27/27 câu tiếng Nhật tổng hợp thuộc phạm vi đã hỗ trợ. Trung vị là **648 ms**, phân vị 95 là **918 ms**, lâu nhất **919 ms** từ lúc dứt lời đến lúc bản dịch đầy đủ hiện trong DOM. Đây là hai bộ bài tập dùng để phát triển tính năng. Các mẫu và bản dịch kỳ vọng do người phát triển đặt ra, chưa được thẩm định độc lập.
+**Bản 2.2.3** giữ được ý chính ở **17/22 dòng** trong hai bản thu đã dùng để phát triển, so với **11/22** ở bản 2.2.2. Đây là tự đánh giá thủ công. Trong hai lần mở thẳng trang phát thử sau khi chuẩn bị mô hình trên máy, câu đầu trễ 354 ms và 488 ms. Vẫn có trường hợp vượt một giây khi chưa nạp mô hình hoặc phải sinh câu bằng M2M100. Chưa xác minh được trên [video người dùng gửi](https://www.youtube.com/watch?v=bGSIxgnNITk).
+
+**Bài tập có mẫu sẵn.** Trên Google Chrome 159, chế độ SenseVoice và Mẫu câu dịch đúng 27/27 câu tiếng Nhật tổng hợp thuộc phạm vi đã hỗ trợ. Trung vị là **648 ms**, phân vị 95 là **918 ms**, lâu nhất **919 ms** từ lúc dứt lời đến lúc bản dịch đầy đủ hiện trong DOM. Đây là hai bộ bài tập dùng để phát triển tính năng. Các mẫu và bản dịch kỳ vọng do người phát triển đặt ra, chưa được thẩm định độc lập.
 
 **Bản 2.2.2** ưu tiên lời thoại và bản dịch có mốc thời gian do chính video cung cấp, giữ chữ qua khoảng nghỉ ngắn và sửa cách tách câu khi đọc trước. Các phép đo dưới đây dùng bản thu thật trên trang thử. Vẫn còn sai nghĩa ở một số câu dài, từ chuyên môn và khi hai người nói chồng. Chưa xác minh được trên video công khai do người dùng cung cấp vì Chrome báo `ERR_TUNNEL_CONNECTION_FAILED` ngay khi tải trang.
 
@@ -52,6 +54,57 @@ Phát liền hai vòng 27 tệp qua cùng một phiên Chrome, khoảng cách gi
 Tiện ích ưu tiên đường phụ đề HTML5, các đường phụ đề do YouTube cung cấp và bản chép lời đã mở. Nếu không có, tiện ích đọc gói hoàn chỉnh của trình phát qua MediaSource. Gói có thể được nạp trong nhiều lần hoặc nhiều gói cùng một lần. WebM/Opus dùng mốc thời gian Cluster. MP4/AAC phân mảnh dùng thang thời gian `mdhd` và mốc giải mã `tfdt`. Giới hạn từng luồng là 20 gói và 2 MiB dữ liệu đã ghép, tối đa 512 KiB mỗi gói. Tiện ích không yêu cầu phát lại, tua, thay đổi tốc độ, tải lại video hay bấm nút của YouTube. Livestream, quảng cáo, video có khóa nội dung, nguồn chưa đủ dữ liệu và các dạng luồng khác có thể không có phụ đề tự động.
 
 Khi đọc trước bằng SenseVoice, tiện ích giữ khoảng ngập ngừng ngắn, chấp nhận khoảng nghỉ 160 ms sau 2,9 giây lời thoại và giới hạn lượt nhận dạng ở 5,5 giây. Nếu một đoạn có nhiều câu, mốc token CTC sau dấu kết câu giúp tách thành các dòng theo đồng hồ media. Lời quá ngắn được giữ cùng câu kế tiếp. Mỗi bước CTC dài 60 ms, nên mốc trong câu chỉ là ước lượng.
+
+#### Kết quả và giới hạn của 2.2.3
+
+**Ba thay đổi chính**
+
+1. **Phụ đề có mốc thời gian.** Với một câu bị chia khác nhau ở hai ngôn ngữ, ghép tối đa bốn dòng liền nhau nếu hai đầu khớp trong sai số 10% và không quá 350 ms. Giữ mốc gốc từng câu Nhật để nghe lại. Khi đường Việt phản hồi chậm, sau 120 ms kể từ khi nhận lời Nhật thì bắt đầu dịch trên máy. Bản Việt đến sau chỉ được ghép vào đúng video.
+2. **Nhận dạng có ngữ cảnh.** Nếu có ít nhất ba giây dự phòng và một trong hai đoạn ngắn tối đa hai giây, chạy lại SenseVoice trên cặp âm thanh trong bộ đệm, giữ khoảng nghỉ và tách bằng mốc token CTC. Cặp dài tối đa 6,95 giây. Chỉ thay lời chưa hiển thị khi hai cách nhận dạng gần nhau và kết quả mới khớp trọn mẫu dịch. Bỏ qua khi đã tua, số hoặc phủ định thay đổi hay đang đến sát mốc phát. Câu mở đầu không phải đợi lượt thứ hai. Bổ sung một số mẫu câu nói về hành động, thời, đồ ăn và câu đang liệt kê. Việc chọn mẫu cũng góp phần tăng điểm trên hai đoạn phát triển.
+3. **Nạp sớm.** Chọn SenseVoice và bật **Nạp sẵn SenseVoice khi mở Chrome** trong phần Phụ đề âm thanh nếu đủ RAM. Mặc định tắt. Khi bật, khởi tạo gói đã cài lúc bật tùy chọn hoặc khởi động Chrome. Chỉ dùng ở chế độ trong trình duyệt, với tự bật và tự chọn phụ đề YouTube. Không thu tab, không tự tải gói mới. Giữ chờ tối đa 10 phút nếu chưa dùng, có thể tốn hơn 1 GB RAM. Chế độ chuẩn bị trên trang YouTube khi chưa bật tùy chọn có thời gian chờ 90 giây. Có thể rê chuột lên dòng thông tin phụ đề để xem chênh lệch với mốc câu. Nếu vừa tua vào giữa câu, số này bao gồm phần đã tua qua.
+
+**Cách đo.** Chrome 159 trên Linux, SenseVoice CPU và M2M100 q8, bản thu Nexdata WebM/Opus phát trên trang MediaSource thử. Chế độ nạp sẵn dùng hồ sơ mới, bật tùy chọn khi đã cài gói và để Chrome ở trang tiện ích 10 giây, sau đó mở thẳng video. Không mở trước trang chủ YouTube, dừng video hay điều chỉnh tốc độ. Phép thử kiểm tra chưa có phiên nghe và số tab thu âm bằng 0 khi đang chờ. Không cộng 10 giây này vào độ trễ phụ đề. Lượt chưa nạp mở thẳng trang phát ngay sau khi cài gói. Thời gian tính theo đồng hồ video, lấy mốc bản dịch xuất hiện trong DOM trừ mốc câu do bộ nhận dạng ước lượng, không đo từ âm tiết đầu do người chấm đánh dấu.
+
+| Tình huống | Dòng có tiếng Việt | Trễ câu đầu | Dưới 1 giây và trước cuối câu |
+| --- | ---: | ---: | ---: |
+| Du lịch, nạp sẵn | 9/9 | 354 ms | 9/9 |
+| Điện thoại, nạp sẵn | 13/13 | 488 ms | 13/13 |
+| Du lịch, chưa nạp | 8/9 | 6.115 ms | 6/9 |
+| Du lịch, chưa nạp, chạy riêng | 8/9 | 5.206 ms | 5/9 |
+| Năm câu độc lập, nạp sẵn | 5/5 | 1.542 ms | 4/5 |
+| Năm câu độc lập, nạp sẵn, chạy riêng | 5/5 | 1.159 ms | 4/5 |
+| Sáu câu tổng hợp, nạp sẵn | 6/6 | 7 ms | 6/6 |
+
+Bài du lịch chưa nạp và bài năm câu đều trượt ngưỡng. Các lượt đầu có tiến trình thử khác dùng chung CPU. Đã đo lại các lượt trượt khi chỉ chạy một bài. Trong hai lần mở khi chưa nạp, câu thứ ba chưa kịp hiện bản dịch ở khung chính. Thử thay bộ chạy ONNX bằng bản chỉ hỗ trợ CPU và tăng lượt dịch khởi động cho kết quả 1.683 ms ở câu đầu năm câu độc lập. Thử ưu tiên dịch câu đầu bằng cách hoãn nhận dạng câu tiếp theo vẫn trễ 1.231 ms. Không đưa hai thử nghiệm này vào bản phát hành.
+
+**Đo ngoài hai bài phát triển.** Năm câu đều có tiếng Việt hoặc chuỗi số. Khi tự đối chiếu, chỉ hai dòng giữ đủ ý, gồm chuỗi số và câu hỏi về công ty. Ba dòng còn lại thiếu tên địa phương trong câu hỏi về mưa, mất sắc thái nhờ người khác điều chỉnh nhiệt độ, hoặc dùng từ mơ hồ cho chỉ số không khí. Không cộng các dòng này vào điểm hai bài phát triển. Sáu câu tổng hợp khớp toàn bộ đáp án cố định, trễ tối đa 17 ms. Không dùng chúng để ước lượng chất lượng dịch máy.
+
+**Đối chiếu nghĩa.** Giữ nguyên số dòng, thứ tự và tiêu chí chấm của 2.2.2. Phần trong bảng là số thứ tự dòng từ 1 trong báo cáo JSON. Từng bản ghi ngắn nên chưa thể suy rộng ra tiếng Nhật tự do, nhất là video có nhạc nền hay nhiều người nói cùng lúc.
+
+| Bản thu | Giữ ý | Thiếu ý hoặc khó hiểu | Sai ý chính | Lỗi ký tự lời Nhật |
+| --- | --- | --- | --- | --- |
+| Du lịch | 1, 2, 4, 6, 7, 8, 9 | 5 | 3 | 39/142, không đổi |
+| Điện thoại | 1, 2, 5, 7, 8, 9, 10, 11, 12, 13 | 3, 4 | 6 | 23/133, trước 28/133 |
+
+Ví dụ, dòng 7 bài du lịch giữ được ý làm việc này ở đây là vui nhất. Dòng 8, 11 và 12 bài điện thoại lần lượt nhận lại được 生姜焼き, 食べてきました và 三食. Còn sai ở đoạn nói chồng, câu giữa bữa sáng và trưa, và mệnh đề về ấn tượng chuyến đi. Ở cả hai bài, câu đầu khớp mẫu có sẵn. Cần đo riêng trên câu đầu chưa có mẫu.
+
+**Kiểm thử đường phụ đề và trang thật.** Bài thử Chrome riêng dùng trang cục bộ có hai đường JSON3, câu đầu xuất hiện sau 19 và 82 ms trong hai lượt. Bài thử kiểm tra giới hạn 1 giây, lỗi 403, tua, đổi video, phản hồi chậm và không thu tab. Trên URL công khai `bGSIxgnNITk`, Chrome với tiện ích trả `ERR_TUNNEL_CONNECTION_FAILED` trước khi tải tài liệu. Proxy cũng từ chối CONNECT tới Hugging Face và YouTube với HTTP 403. Chưa biết video có phụ đề gốc hoặc cho phép tải các đường phụ đề hay không.
+
+**Tái hiện 2.2.3.** Dùng các tệp WebM và biến đường dẫn trong phần tái hiện ở cuối tài liệu. Cần cài cả gói dịch và gói nghe cho các lượt âm thanh. Bỏ `STANDBY_MS` và `BROWSE_MS` để thử mở thẳng khi mô hình chưa nạp. `MAX_FIRST_LAG_MS` kiểm tra câu đầu đã ghi nhận. Đối chiếu với câu đầu của bản chép tay để phát hiện mất hẳn câu. `MAX_LAG_MS` kiểm tra mọi dòng. Khi Chrome có quyền truy cập YouTube, thay đầu vào bằng URL bên dưới để thử chính trang công khai.
+
+```bash
+export M2M_DIR=/duong/dan/thu-muc-chua-sau-tep-m2m100
+STANDBY_MS=10000 EXPECT_LINES=13 REQUIRE_TRANSLATION=1 MAX_LAG_MS=1000 NO_FLASH=1 REPORT="$work/phone223.json" \
+  node tests/youtube_autoplay.chrome.cjs "$sense" "$work/telephone.webm"
+STANDBY_MS=10000 EXPECT_LINES=9 REQUIRE_TRANSLATION=1 MAX_LAG_MS=1000 NO_FLASH=1 REPORT="$work/travel223.json" \
+  node tests/youtube_autoplay.chrome.cjs "$sense" "$work/talk.webm"
+MAX_FIRST_LAG_MS=1000 REPORT="$work/cold223.json" \
+  node tests/youtube_autoplay.chrome.cjs "$sense" "$work/talk.webm"
+MAX_FIRST_LAG_MS=1000 REPORT="$work/public223.json" \
+  node tests/youtube_autoplay.chrome.cjs "$sense" 'https://www.youtube.com/watch?v=bGSIxgnNITk'
+```
+
+Bộ thử bổ sung gồm năm tệp [Nexdata 474 Hours, phiên bản cố định](https://github.com/Nexdata-AI/474-Hours-Japanese-Speech-Data-By-Mobile-Phone/tree/c7ddb10706513356b604937f41be0c78887da9b7) từ 1.wav đến 5.wav, ghép theo thứ tự số bằng cùng thiết lập Opus. Các câu độc lập có tên địa phương, số, câu hỏi và yêu cầu. Phép đo DOM tính cả chuỗi toàn chữ số. Trước đó trình đo chỉ đếm dòng có ít nhất một ký tự Nhật.
 
 #### Kiểm tra nguồn lời thoại trong 2.2.2
 

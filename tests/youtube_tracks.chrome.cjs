@@ -16,10 +16,12 @@ async function main() {
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
     const requests = [], errors = [];
+    let respondLate;
+    const waiting = new Promise(resolve => { respondLate = resolve; });
     page.on('pageerror', error => errors.push(error.message));
     const ja = ['今日は休みじゃないです。', '午後三時に来てください。'];
     const vi = ['Hôm nay tôi vẫn làm việc.', 'Hãy đến lúc ba giờ chiều.'];
-    await page.route('**/*', route => {
+    await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.pathname === '/watch') return route.fulfill({ contentType: 'text/html',
         body: '<div id="movie_player"><video style="width:960px;height:540px"></video></div>' });
@@ -28,6 +30,12 @@ async function main() {
       requests.push([url.origin, video, lang, url.searchParams.get('fmt'), url.searchParams.get('kind')]);
       const cue = (tStartMs, dDurationMs, utf8) => ({ tStartMs, dDurationMs, segs: [{ utf8 }] });
       if (video === 'broken') return route.fulfill({ status: 403 });
+      if (video === 'lagged') {
+        if (lang === 'vi') await waiting;
+        return route.fulfill({ json: { events: lang === 'ja'
+          ? [cue(0, 18000, '水をください。')]
+          : [cue(0, 17000, 'Vui lòng cho tôi nước.')] } });
+      }
       const events = video === 'second' || video === 'translated'
         ? [cue(0, 19000, lang === 'ja' ? '昨日映画を見ました。' : 'Hôm qua tôi đã xem phim.')]
         : lang === 'ja' ? [cue(0, 4200, ja[0]), cue(5000, 4000, ja[1])]
@@ -72,6 +80,11 @@ async function main() {
       assert.equal(await page.locator('#jp-lc-meta').getAttribute('data-provider'), provider);
     };
     await visible(ja[0], vi[0]);
+    const firstMs = await page.locator('video').evaluate(v => Math.round(v.currentTime * 1000));
+    const tooltip = await page.locator('#jp-lc-meta').getAttribute('title');
+    assert.match(tooltip, /mốc đầu câu \d+ ms/u);
+    console.log('First paired caption (ms)', firstMs);
+    assert.ok(firstMs < 1000, 'The first paired caption missed its deadline');
     await page.evaluate(() => { document.querySelector('video').currentTime = 5.5; });
     await visible(ja[1], vi[1]);
     await page.evaluate(() => window.changeTrack('second'));
@@ -96,6 +109,11 @@ async function main() {
       assert.equal(fmt, 'json3');
       assert.equal(kind, null);
     }
+    // A stalled secondary track must not hold the original hostage.
+    await page.evaluate(() => window.changeTrack('lagged'));
+    await visible('水をください。', 'Cho tôi nước.', 'Mẫu câu');
+    respondLate();
+    await visible('水をください。', 'Vui lòng cho tôi nước.');
     assert.deepEqual(errors, []);
     assert.equal(await sw.evaluate(async () => (await chrome.tabCapture.getCapturedTabs()).length), 0);
     console.log('Passed advertised tracks, human over ASR, timing, seek, video change, failed request and no tab capture.');

@@ -298,7 +298,7 @@
           if (job.generation !== captureGeneration) job.respond({ cancelled: true });
           else job.respond({
             text: Utils.isLikelyWhisperHallucination(parsed.text, parsed) ? '' : parsed.text,
-            language: parsed.language, boundaries: parsed.boundaries, recoveredBy: parsed.recoveredBy
+            language: parsed.language, boundaries: parsed.boundaries, offsets: parsed.offsets, recoveredBy: parsed.recoveredBy
           });
           continue;
         }
@@ -364,8 +364,18 @@
     return [config.whisperBrowserModel, config.whisperBrowserDevice, config.whisperDirection].join('|');
   }
 
-  function prepareYouTube(config, prepareTranslation) {
-    if (isCapturing || standby) return;
+  function releaseStandby() {
+    clearTimeout(standbyTimer);
+    standby?.close();
+    standby = null;
+  }
+
+  function prepareYouTube(config, prepareTranslation, extended) {
+    if (isCapturing) return;
+    if (standby && standby.preparationKey !== preparationKey(config)) releaseStandby();
+    clearTimeout(standbyTimer);
+    standbyTimer = setTimeout(releaseStandby, extended ? 600000 : 90000);
+    if (standby) return;
     const instance = standby = createBrowserCaption(config);
     instance.preparationKey = preparationKey(config);
     // No Hub downloads on the home page. Reuse the same worker on /watch.
@@ -385,12 +395,6 @@
         }
       });
     }
-    standbyTimer = setTimeout(() => {
-      if (standby === instance) {
-        standby = null;
-        instance.close();
-      }
-    }, 90000);
   }
 
   function startWhisper() {
@@ -610,7 +614,13 @@
     if (!msg || msg.target !== 'offscreen') return false;
 
     if (msg.action === 'OFFSCREEN_PREPARE_YOUTUBE') {
-      prepareYouTube(msg.config, msg.prepareTranslation);
+      prepareYouTube(msg.config, msg.prepareTranslation, msg.extended);
+      sendResponse({ success: true });
+      return false;
+    }
+
+    if (msg.action === 'OFFSCREEN_RELEASE_STANDBY') {
+      releaseStandby();
       sendResponse({ success: true });
       return false;
     }
