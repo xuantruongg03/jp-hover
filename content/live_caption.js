@@ -47,6 +47,9 @@
       this.drag = null;
 
       this.youtube = typeof location !== 'undefined' && /(^|\.)youtube\.com$/.test(location.hostname);
+      if (this.youtube && typeof YouTubeCaptions !== 'undefined') {
+        this.youtubeCaptions = new YouTubeCaptions(() => this.scheduleYouTube());
+      }
       this.loadSettings();
       this.initListeners();
     }
@@ -76,11 +79,13 @@
           const enabled = JPConstants.autoYouTubeEnabled(s);
           if (enabled && !this.autoEnabled) this.dismissedVideo = null;
           this.autoEnabled = enabled;
+          if (!enabled && !this.isActive) this.youtubeCaptions?.reset();
           if (enabled) this.scheduleYouTube();
         }
         this.autoPauseOnHover = s.autoPauseVideoOnHover === true;
         this.config = {
           ...this.config,
+          whisperYouTubeTranslation: s.whisperYouTubeTranslation === true,
           whisperDirection: s.whisperDirection || this.config.whisperDirection,
           whisperShowTranslation: s.whisperShowTranslation !== false,
           whisperShowFurigana: s.whisperShowFurigana !== false,
@@ -136,6 +141,8 @@
           (direction === 'auto' || direction.startsWith(lang + '-')) && (t.cues?.length || t.mode === 'disabled');
       });
       if (track || document.querySelector('transcript-segment-view-model, ytd-transcript-segment-renderer')) return video;
+      if (this.youtubeCaptions?.get(video, direction, this.config.whisperShowTranslation !== false,
+          this.config.whisperYouTubeTranslation)) return video;
       const packet = AudioTranscriptScan.packet(video, video.currentTime);
       return packet && packet.start <= video.currentTime + 0.05 && video.currentTime - packet.start < 11 ? video : null;
     }
@@ -148,6 +155,7 @@
         const id = JPConstants.youtubeWatchId(location.href);
         if (this.lastVideo !== id) {
           this.lastVideo = id;
+          this.youtubeCaptions?.reset();
           this.dismissedVideo = null;
         }
         if (!id) {
@@ -571,12 +579,16 @@
           this.statusLabel.textContent = 'Đang tạm dừng';
         } else {
           this.statusDot.className = 'jp-lc-dot live';
-          this.statusLabel.textContent = this.translationStatus || (scanning
+          const tracks = this.timeline.youtubeTrack;
+          this.statusLabel.textContent = this.translationStatus || (tracks
+            ? (tracks.automatic ? 'YouTube · CC tự động' : 'YouTube · CC gốc')
+            : scanning
             ? (this.modelStatus?.startsWith('Đang') ? this.modelStatus : 'Quét nền · ' + this.timeline.rows.length + ' câu')
             : this.timeline.active ? (this.timeline.prepared ? 'Bản quét · ' + this.timeline.rows.length + ' câu'
               : 'Đọc trước · 15 giây') : this.timelineOnly ? 'Chờ dữ liệu video · Alt+L để tắt' : this.modelStatus || 'Đang nghe Whisper');
         }
-        this.statusLabel.title = this.statusLabel.textContent;
+        const version = chrome.runtime.getManifest?.().version;
+        this.statusLabel.title = this.statusLabel.textContent + (version ? ' · v' + version : '');
       }
     }
 
@@ -734,6 +746,7 @@
 
       if (this.metaLine) {
         const parts = segment.recovered ? ['Câu đến muộn'] : [];
+        if (segment.recoveredBy) parts.push('Nghe lại bằng ' + segment.recoveredBy);
         this.metaLine.dataset.segment = segment.id || '';
         this.metaLine.dataset.direction = segment.direction || '';
         this.metaLine.dataset.provider = segment.translationProvider || '';
@@ -899,6 +912,7 @@
 
     setInactive() {
       this.timeline.stop();
+      this.youtubeCaptions?.reset();
       this.timelineOnly = false;
       clearInterval(this.anchorTimer);
       this.anchorTimer = null;
@@ -958,6 +972,7 @@
             if (!this.isActive || this.timeline.active || this.isPaused || !line?.pending ||
                 line.session !== msg.session || line.id !== msg.id || this.config.whisperShowTranslation === false) return;
             // Plain text only. A draft must never become a study card.
+            if (globalThis.ZynoAudioUtils?.isCaptionLoop(msg.text)) return;
             this.secondaryBox.textContent = msg.text + '…';
             this.secondaryBox.hidden = false;
           } else if (msg.action === 'LIVE_CAPTION_SUBTITLE') {

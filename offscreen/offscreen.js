@@ -298,7 +298,7 @@
           if (job.generation !== captureGeneration) job.respond({ cancelled: true });
           else job.respond({
             text: Utils.isLikelyWhisperHallucination(parsed.text, parsed) ? '' : parsed.text,
-            language: parsed.language, boundaries: parsed.boundaries
+            language: parsed.language, boundaries: parsed.boundaries, recoveredBy: parsed.recoveredBy
           });
           continue;
         }
@@ -313,6 +313,7 @@
             action: 'OFFSCREEN_TRANSCRIPTION_RESULT',
             text: parsed.text,
             detectedLanguage: parsed.language,
+            recoveredBy: parsed.recoveredBy,
             durationMs: job.durationMs,
             latencyMs,
             speechEndedAt: job.speechEndedAt,

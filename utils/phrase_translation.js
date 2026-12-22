@@ -25,7 +25,13 @@
   const objects = new Map(Object.entries({
     何: 'gì', なに: 'gì', これ: 'cái này', それ: 'cái đó', あれ: 'cái kia',
     水: 'nước', お水: 'nước', お茶: 'trà', コーヒー: 'cà phê', 牛乳: 'sữa', パン: 'bánh mì',
+    朝ごはん: 'bữa sáng', 昼ごはん: 'bữa trưa', 晩ごはん: 'bữa tối', 朝食: 'bữa sáng', 昼食: 'bữa trưa', 夕食: 'bữa tối',
     朝ご飯: 'bữa sáng', 昼ご飯: 'bữa trưa', 晩ご飯: 'bữa tối', ご飯: 'cơm', ごはん: 'cơm',
+    卵: 'trứng', 玉子: 'trứng', 豆腐: 'đậu phụ', 卵豆腐: 'trứng hấp kiểu Nhật', 玉子豆腐: 'trứng hấp kiểu Nhật',
+    サラダ: 'salad', ポテトサラダ: 'salad khoai tây', 漬物: 'dưa muối', お漬物: 'dưa muối',
+    肉: 'thịt', 魚: 'cá', 野菜: 'rau', 果物: 'trái cây', タンパク質: 'chất đạm', たんぱく質: 'chất đạm',
+    味噌汁: 'canh miso', みそ汁: 'canh miso', おにぎり: 'cơm nắm', 弁当: 'cơm hộp', お弁当: 'cơm hộp',
+    生姜焼き: 'thịt xào gừng', しょうが焼き: 'thịt xào gừng', 唐揚げ: 'gà chiên', 焼き魚: 'cá nướng',
     寿司: 'sushi', お寿司: 'sushi', ラーメン: 'mì ramen', 本: 'sách', 映画: 'phim',
     新聞: 'báo', 音楽: 'nhạc', 写真: 'ảnh', 切符: 'vé', 日本語: 'tiếng Nhật', 英語: 'tiếng Anh',
     ベトナム語: 'tiếng Việt', 漢字: 'chữ Hán', ひらがな: 'hiragana', カタカナ: 'katakana'
@@ -65,12 +71,104 @@
     return text[0].toUpperCase() + text.slice(1) + (question ? '?' : '.');
   }
 
+  // Unambiguous clock readings only. Reject incomplete counters, ranges
+  // and continuations so a time never replaces the rest of an utterance.
+  const hours = new Map();
+  const digits = '零一二三四五六七八九';
+  for (let n = 0; n < 24; ++n) {
+    const tens = n >= 20 ? '二十' : n >= 10 ? '十' : '';
+    hours.set(tens + (n && n % 10 === 0 ? '' : digits[n % 10]), n);
+    hours.set(String(n), n);
+  }
+  function clockPhrase(phrase, question) {
+    const match = /^(午前|午後|朝|夜)?([のはが]、?)?([零一二三四五六七八九十\d]{1,3})(?:時|じ)(半)?(ごろ|頃|くらい|ぐらい)?(ですか|です|に)?$/u.exec(phrase);
+    if (!match || !hours.has(match[3])) return '';
+    const [, period, particle, number, half, approximate, ending] = match;
+    const hour = hours.get(number);
+    if ((period && (hour === 0 || hour >= 12)) || (!period && particle) ||
+        (!period && !half && !approximate && !ending && !question)) return '';
+    const suffix = { 午前: ' sáng', 午後: hour >= 6 ? ' tối' : ' chiều', 朝: ' sáng', 夜: ' tối' };
+    const label = (approximate ? 'khoảng ' : ending === 'に' ? 'lúc ' : '') +
+      hour + ' giờ' + (half ? ' rưỡi' : '') + (suffix[period] || '');
+    return sentence(label, question || ending === 'ですか');
+  }
+
+  // Speech recognition can include a listener's short response in a cue.
+  // Only translate it if the entire remaining utterance is understood.
+  function withResponses(phrase, question) {
+    const response = { はい: 'Vâng', うん: 'Ừ', えと: 'Ừm', えっと: 'Ừm', ええ: 'Vâng' };
+    const leading = /^(はい|うん|えっ?と|ええ)[、。]/u.exec(phrase);
+    const trailing = /。(はい|うん|ええ)$/u.exec(phrase);
+    if (!leading && !trailing) return '';
+    const middle = phrase.slice(leading?.[0].length || 0, trailing?.index);
+    const meaning = conversation(middle, question) || fixed.get(middle);
+    if (!meaning) return '';
+    const start = leading ? response[leading[1]] + ', ' + meaning[0].toLowerCase() + meaning.slice(1) : meaning;
+    return start + (trailing ? ' ' + response[trailing[1]] + '.' : '');
+  }
+
+  // Recognize complete noun lists, including continuations and short
+  // acknowledgements between items. Never silently drop an unknown item.
+  const shops = new Map(Object.entries({
+    コンビニ: 'cửa hàng tiện lợi', スーパー: 'siêu thị', 駅: 'nhà ga', パン屋: 'tiệm bánh',
+    ホットモット: 'Hotto Motto', ほっともっと: 'Hotto Motto', セブンイレブン: '7-Eleven', ローソン: 'Lawson'
+  }));
+  function itemName(noun) {
+    if (/^(何|なに|これ|それ|あれ)$/u.test(noun)) return '';
+    const bento = /^(生姜焼き|しょうが焼き|唐揚げ|焼き魚)弁当$/u.exec(noun);
+    return bento ? 'cơm hộp ' + objects.get(bento[1]) : objects.get(noun);
+  }
+
+  function itemPhrase(phrase, question) {
+    const purchase = /^(?:(.+?)(の|で)(?:はい、|えっと、|、)?)?(.+?)を(買って|買った|買いました|買います)$/u.exec(phrase);
+    if (purchase && !question) {
+      const [, shop, particle, noun, verb] = purchase;
+      const item = itemName(noun);
+      if (!item || (shop && !shops.has(shop))) return '';
+      const place = shop ? (particle === 'で' ? ' ở ' : ' của ') + shops.get(shop) : '';
+      const action = verb === '買って' || verb === '買います' ? 'Mua ' : 'Đã mua ';
+      return action + item + place + (verb === '買って' ? '…' : '.');
+    }
+    if (!phrase.includes('と')) return '';
+    const suffix = /(が入ったものなんですけど|が入っています|が入っている|をください|です|と)$/u.exec(phrase)?.[1];
+    const list = suffix ? phrase.slice(0, -suffix.length) : phrase;
+    const items = list.split(/と、?(?:はい、?)?(?:えー?っと、?)?(?:あと、?)?/u).map(itemName);
+    if (items.length < 2 || !items.every(Boolean)) return '';
+    const last = items.pop();
+    const names = items.join(', ') + ' và ' + last;
+    if (suffix === 'と') return question ? '' : sentence(names, false).slice(0, -1) + '…';
+    const prefix = suffix?.startsWith('が') ? 'bên trong có ' : suffix === 'をください' ? 'cho tôi ' : '';
+    return sentence(prefix + names, question);
+  }
+
+  function conversation(phrase, question) {
+    const items = itemPhrase(phrase, question);
+    if (items) return items;
+    const clock = clockPhrase(phrase, question);
+    if (clock) return clock;
+    // Preserve まだ + negative ("not yet") and requests for a particular
+    // pace. A bare dictionary gloss loses both of these distinctions.
+    const pending = /^(?:(.+?)(?:は|を))?まだ(食べて|飲んで|読んで|見て|買って|書いて|聞いて)(?:いません|ません|いない|ない)(か|の)?$/u.exec(phrase);
+    if (pending && (!pending[1] || objects.has(pending[1]))) {
+      const noun = pending[1] ? ' ' + objects.get(pending[1]) : '';
+      return sentence('vẫn chưa ' + ongoing.get(pending[2]) + noun, question || !!pending[3]);
+    }
+    const polite = /^(もう少し|もうちょっと)?(ゆっくり|大きな声で|小さな声で|はっきり)(話して|言って|読んで)(ください|くれますか|もらえますか|もらえませんか|いただけますか|いただけませんか)$/u.exec(phrase);
+    if (!polite) return '';
+    const verb = polite[3] === '読んで' ? 'đọc' : 'nói';
+    const manner = { ゆっくり: 'chậm', 大きな声で: 'to', 小さな声で: 'nhỏ', はっきり: 'rõ' }[polite[2]];
+    const request = verb + ' ' + manner + (polite[1] ? ' hơn một chút' : ' lại');
+    return polite[4] === 'ください' ? 'Xin hãy ' + request + '.' : 'Bạn có thể ' + request + ' được không?';
+  }
+
   function translatePhrase(text) {
     const clean = text.normalize('NFKC').trim();
     const question = /[?？]$/u.test(clean);
     const phrase = clean.replace(/\s+/gu, '').replace(/[。?!]+$/u, '');
     if (!phrase || phrase.length > 64) return '';
     if (fixed.has(phrase)) return fixed.get(phrase);
+    const spoken = conversation(phrase, question) || withResponses(phrase, question);
+    if (spoken) return spoken;
     const lead = /^(?:(?:えー?と?|あの|まあ|うーん)[、?]?)?(?:(じゃあ?|では|それじゃあ?)(?:さあ?|ね)?、?)?([ぁ-ヿ一-龯]+)$/u.exec(phrase);
     if (lead && !question && leadIns.has(lead[2])) {
       const part = leadIns.get(lead[2]);

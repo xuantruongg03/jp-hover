@@ -153,3 +153,38 @@ test('a pending model translation cannot block a recognized phrase or replace al
   assert.deepEqual(displayed, ['', 'Cho tôi nước.', 'Cho mình nước nhé.']);
   assert.equal(translations.length, 1);
 });
+
+test('short breaths keep the last subtitle steady, but seeks and long silence clear it', () => {
+  const { timeline, video, nextTick } = setup();
+  const events = [];
+  timeline.overlay.renderSegment = line => {
+    timeline.overlay.currentSegment = line;
+    events.push(line.sourceText);
+  };
+  timeline.overlay.clearSegment = () => {
+    timeline.overlay.currentSegment = null;
+    events.push('silence');
+  };
+  timeline.sync(video);
+  const cue = (start, end, text) => ({ start, end, text, language: 'ja', result: { translatedText: text } });
+  timeline.endScan({ start: 0, end: 20, rows: [
+    cue(4, 5, '一'), cue(5.3, 7, '二'), cue(9, 11, '三')
+  ] });
+  video.currentTime = 5.25;
+  timeline.tick();
+  assert.deepEqual(events, ['一']);
+  assert.ok(nextTick().delay >= 49 && nextTick().delay <= 51);
+  assert.equal(timeline.overlay.currentSegment.end, 5, 'replay timestamp unchanged');
+  video.currentTime = 5.3;
+  timeline.tick();
+  assert.deepEqual(events, ['一', '二']);
+  video.currentTime = 7.05;
+  timeline.tick();
+  assert.deepEqual(events, ['一', '二', 'silence']);
+  video.currentTime = 4.8;
+  timeline.tick();
+  video.currentTime = 5.15;
+  timeline.onSeek();
+  timeline.tick();
+  assert.equal(events.at(-1), 'silence');
+});

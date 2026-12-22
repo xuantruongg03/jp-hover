@@ -65,6 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const browserModel = document.getElementById('whisper-browser-model');
   const browserDevice = document.getElementById('whisper-browser-device');
   const browserTranslation = document.getElementById('whisper-browser-translation');
+  const optYouTubeTranslation = document.getElementById('opt-youtube-translation');
   const optAutoYouTube = document.getElementById('opt-auto-youtube');
   const optWhisperTimeline = document.getElementById('opt-whisper-timeline');
   const optPreloadTranslation = document.getElementById('opt-whisper-preload');
@@ -233,6 +234,7 @@ document.addEventListener('DOMContentLoaded', () => {
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
     whisperAutoYouTube: true,
+    whisperYouTubeTranslation: false,
     whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
@@ -366,6 +368,7 @@ document.addEventListener('DOMContentLoaded', () => {
     browserDevice.value = currentSettings.whisperBrowserDevice;
     browserTranslation.value = currentSettings.whisperBrowserTranslation;
     optPreloadTranslation.checked = currentSettings.whisperPreloadTranslation === true;
+    optYouTubeTranslation.checked = currentSettings.whisperYouTubeTranslation === true;
     optAutoYouTube.checked = currentSettings.whisperAutoYouTube !== false;
     optWhisperTimeline.checked = currentSettings.whisperUseTimeline !== false;
     if (whisperEndpointInput) whisperEndpointInput.value = currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions';
@@ -811,6 +814,7 @@ document.addEventListener('DOMContentLoaded', () => {
       whisperBrowserTranslation: browserTranslation.value,
       whisperUseTimeline: optWhisperTimeline.checked,
       whisperAutoYouTube: optAutoYouTube.checked,
+      whisperYouTubeTranslation: optYouTubeTranslation.checked,
       whisperPreloadTranslation: optPreloadTranslation.checked,
       whisperEndpoint: whisperEndpointInput ? whisperEndpointInput.value.trim() : (currentSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions'),
       whisperModel: whisperModelInput ? whisperModelInput.value.trim() : (currentSettings.whisperModel || ''),
@@ -834,6 +838,7 @@ document.addEventListener('DOMContentLoaded', () => {
           whisperBrowserDevice: currentSettings.whisperBrowserDevice,
           whisperBrowserTranslation: currentSettings.whisperBrowserTranslation,
           whisperUseTimeline: currentSettings.whisperUseTimeline,
+          whisperYouTubeTranslation: currentSettings.whisperYouTubeTranslation,
           whisperPreloadTranslation: currentSettings.whisperPreloadTranslation,
           whisperEndpoint: currentSettings.whisperEndpoint,
           whisperModel: currentSettings.whisperModel,
@@ -875,7 +880,7 @@ document.addEventListener('DOMContentLoaded', () => {
     optReading, optKatakana, optRomaji, optHanviet, optMeaning, optKanjiBreakdown, optOnKunRule,
     optPitchAccent, optVisualHighlight, optSelectionTranslate, optOnlineFallback, optAutoAudio,
     optSubtitleHover, optAutoPauseHover, optAnkiEnabled,
-    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline, optAutoYouTube, optPreloadTranslation,
+    optWhisperFurigana, optWhisperTranslate, optWhisperAiTrans, optWhisperTimeline, optAutoYouTube, optYouTubeTranslation, optPreloadTranslation,
     optShowAnkiBtn, optShowCopyBtn, optShowLookupBtn, optShowPinBtn
   ].forEach(cb => {
     if (cb) cb.addEventListener('change', saveSettings);
@@ -932,6 +937,7 @@ document.addEventListener('DOMContentLoaded', () => {
             whisperBrowserDevice: currentSettings.whisperBrowserDevice,
             whisperBrowserTranslation: currentSettings.whisperBrowserTranslation,
             whisperUseTimeline: currentSettings.whisperUseTimeline,
+            whisperYouTubeTranslation: currentSettings.whisperYouTubeTranslation,
             whisperPreloadTranslation: currentSettings.whisperPreloadTranslation,
             whisperEndpoint: currentSettings.whisperEndpoint,
             whisperModel: currentSettings.whisperModel,

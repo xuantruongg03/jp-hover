@@ -69,7 +69,7 @@ export async function loadShortWhisper(modelId, report) {
       k = v = empty;
     }
     ids.push(language === 'vi' ? VI : JA, TRANSCRIBE, NO_TIMESTAMPS);
-    let bytes = '';
+    let bytes = '', looped = false;
     const limit = Math.min(96, Math.ceil(pcm.length / 16000 * 12) + 8);
     for (let i = 0; i < limit; i++) {
       const scores = await step(ids);
@@ -82,7 +82,7 @@ export async function loadShortWhisper(modelId, report) {
       // identical suffixes, on byte boundaries (tokens can split UTF-8).
       const repeat = /(.{3,128}?)\1\1$/s.exec(bytes);
       if (repeat) {
-        bytes = bytes.slice(0, -2 * repeat[1].length);
+        looped = true;
         break;
       }
       ids = [best];
@@ -91,7 +91,7 @@ export async function loadShortWhisper(modelId, report) {
     // or in the middle of a multi-byte character.
     const decoded = utf8.decode(Uint8Array.from(bytes, ch => ch.charCodeAt(0))).replace(/�+$/u, '').trim();
     const repeated = /^(.{4,80}?)([。！？.!?])\1\2\1$/u.exec(decoded);
-    const text = repeated ? repeated[1] + repeated[2] : decoded;
-    return { text, language, device: 'wasm' };
+    looped ||= Boolean(repeated);
+    return { text: looped ? '' : decoded, looped, language, device: 'wasm' };
   };
 }

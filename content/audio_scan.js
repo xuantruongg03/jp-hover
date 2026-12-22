@@ -147,8 +147,10 @@ class AudioTranscriptScan {
       // Buffered conversation has enough context to keep short hesitations
       // together, then cut at a breath instead of in the middle of a word.
       const dialogue = this.automatic && this.sense;
-      const speech = this.samples - this.quiet;
-      const silence = !dialogue ? 5600 : speech < 22400 ? 8960 : speech < 32000 ? 5600 : 2560;
+      // The onset includes up to 280 ms of look-behind for the encoder.
+      // Do not count that padding as speech when choosing a pause length.
+      const speech = Math.round((this.cursor - this.speechStart) * 16000) - this.quiet;
+      const silence = !dialogue ? 5600 : speech < 22400 ? 8960 : speech < 46400 ? 5120 : 2560;
       if (this.quiet >= silence || this.samples >= (dialogue ? 88000 : 64000)) await this.flush();
     }
   }
@@ -194,11 +196,11 @@ class AudioTranscriptScan {
       // enough screen time to read, even in rapid conversation.
       if (at - from < 0.75 || end - at < 0.65) continue;
       const text = result.text.slice(index, point.index).trim();
-      if (text) this.rows.push({ start: from, end: at, text, language });
+      if (text) this.rows.push({ start: from, end: at, text, language, recoveredBy: result.recoveredBy });
       index = point.index;
       from = at;
     }
-    this.rows.push({ start: from, end, text: result.text.slice(index).trim(), language });
+    this.rows.push({ start: from, end, text: result.text.slice(index).trim(), language, recoveredBy: result.recoveredBy });
     this.timeline.tick();
     this.timeline.overlay.syncControlsUI();
     // CaptionTimeline translates independently in playback order. A cold

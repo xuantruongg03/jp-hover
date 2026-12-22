@@ -118,6 +118,7 @@
         whisperBrowserTranslation: 'local',
         whisperUseTimeline: true,
         whisperAutoYouTube: true,
+        whisperYouTubeTranslation: false,
         whisperPreloadTranslation: false,
         whisperEndpoint: CONFIG.DEFAULT_WHISPER_ENDPOINT,
         whisperModel: CONFIG.DEFAULT_WHISPER_MODEL,

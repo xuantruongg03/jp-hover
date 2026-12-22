@@ -263,7 +263,7 @@ async function transcribe(audioFloat32, options = {}) {
   try {
     const text = await runWithPipe(loaded.pipe);
     return {
-      text,
+      text, looped,
       language: options.language || language,
       device: loaded.device,
       modelId: loaded.modelId
@@ -274,7 +274,7 @@ async function transcribe(audioFloat32, options = {}) {
       const fallback = await ensureLoaded({ modelId, devicePreference: 'wasm', onProgress });
       const text = await runWithPipe(fallback.pipe);
       return {
-        text,
+        text, looped,
         language: options.language || language,
         device: fallback.device,
         modelId: fallback.modelId

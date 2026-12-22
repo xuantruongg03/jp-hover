@@ -39,16 +39,29 @@ async function main() {
       await page.goto(home);
       await page.waitForTimeout(Number(process.env.BROWSE_MS));
     }
+    let failedTrackRequests = 0;
     if (!online) {
+      const missing = process.env.BROKEN_TRACK === '1';
+      const tracks = missing ? `<script>window.ytInitialPlayerResponse = {
+        videoDetails: { videoId: 'localSpeech' },
+        captions: { playerCaptionsTracklistRenderer: { captionTracks: [{
+          languageCode: 'ja', baseUrl: 'https://www.youtube.com/api/timedtext?v=localSpeech&lang=ja'
+        }] } }
+      };</script>` : '';
+      if (missing) await page.route('https://www.youtube.com/api/timedtext*', route => {
+        failedTrackRequests++;
+        return route.fulfill({ status: 403, body: '' });
+      });
       await page.route(url, route => route.fulfill({ contentType: 'text/html',
-        body: '<div id="movie_player"><video style="width:960px;height:540px"></video></div>' }));
+        body: '<div id="movie_player"><video style="width:960px;height:540px"></video></div>' + tracks }));
     }
     console.log('Chrome', ctx.browser().version(), online ? url : 'Local MSE player');
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForSelector('#movie_player video');
     const playback = page.evaluate(async ({ encoded, mime }) => {
       const video = document.querySelector('#movie_player video');
-      const events = [], lines = [];
+      const events = [], lines = [], shortGaps = [];
+      let clearedAt;
       for (const name of ['pause', 'seeking', 'ratechange', 'volumechange']) {
         video.addEventListener(name, () => { if (!video.ended) events.push([name, video.currentTime]); });
       }
@@ -61,7 +74,15 @@ async function main() {
         const record = () => {
           const original = root.querySelector('#jp-lc-primary')?.textContent;
           const sub = root.querySelector('#jp-lc-secondary');
-          if (!original || !sub || !/[ぁ-ヿ一-龯]/u.test(original)) return;
+          if (!original || !sub || !/[ぁ-ヿ一-龯]/u.test(original)) {
+            if (lines.length) clearedAt ??= video.currentTime;
+            return;
+          }
+          if (clearedAt != null) {
+            const gap = video.currentTime - clearedAt;
+            if (gap >= 0 && gap <= 0.45) shortGaps.push(Math.round(gap * 1000));
+            clearedAt = null;
+          }
           const translation = sub.hidden ? '' : sub.textContent;
           const t = video.currentTime;
           const meta = root.querySelector('#jp-lc-meta');
@@ -96,7 +117,7 @@ async function main() {
       }
       const openedAt = video.currentTime;
       await Promise.race([new Promise(r => video.addEventListener('ended', r)), new Promise(r => setTimeout(r, 35000))]);
-      return { startedAt, openedAt, time: video.currentTime, ended: video.ended, lines, events,
+      return { startedAt, openedAt, time: video.currentTime, ended: video.ended, lines, events, shortGaps,
         status: document.querySelector('#jp-live-caption-root')?.shadowRoot.querySelector('#jp-lc-status-text')?.textContent };
     }, {
       encoded: online ? null : fs.readFileSync(audio).toString('base64'),
@@ -118,6 +139,8 @@ async function main() {
     assert.ok(state.active && state.timelineOnly && result.lines.length);
     assert.ok(result.lines.some(line => line.translation), 'No Vietnamese line reached the overlay');
     if (!online) {
+      if (process.env.BROKEN_TRACK === '1') assert.equal(failedTrackRequests, 1);
+      if (process.env.NO_FLASH === '1') assert.deepEqual(result.shortGaps, []);
       assert.ok(result.ended);
       assert.deepEqual(result.events, []);
     }

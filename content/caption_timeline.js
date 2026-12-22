@@ -110,6 +110,7 @@ class CaptionTimeline {
     this.lastTargetCue = null;
     this.video = null;
     this.track = null;
+    this.youtubeTrack = null;
     this.lastCue = null;
     this.firstRow = null;
     this.rows = null;
@@ -129,7 +130,7 @@ class CaptionTimeline {
     const { config, session, isActive, isPaused } = this.overlay;
     if ((this.scanner || this.prepared) && this.video.isConnected && !video) video = this.video;
     const key = [session, config.whisperDirection, config.whisperShowTranslation,
-      config.whisperBrowserTranslation, config.whisperUseTimeline, video?.currentSrc,
+      config.whisperBrowserTranslation, config.whisperUseTimeline, config.whisperYouTubeTranslation, video?.currentSrc,
       location.pathname, location.search].join('|');
     if (this.video !== video || this.key !== key || !isActive) this.stop();
     if (!video || !isActive || config.whisperPreset !== 'browser') return;
@@ -153,7 +154,7 @@ class CaptionTimeline {
         return this.endScan(cached.prepared);
       }
     }
-    if (this.prepared || (this.scanner && !this.scanner.automatic)) return;
+    if ((this.prepared && !this.prepared.automatic) || (this.scanner && !this.scanner.automatic)) return;
     if (config.whisperUseTimeline === false || isPaused) return;
     const player = video.closest('#movie_player');
     if (!Number.isFinite(video.duration) || video.duration <= 0 || video.srcObject ||
@@ -163,8 +164,17 @@ class CaptionTimeline {
     }
     if (this.loadTrack() || this.video !== video) return;
     if (!player || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
+    const track = this.overlay.youtubeCaptions?.get(video, this.direction, config.whisperShowTranslation !== false,
+      config.whisperYouTubeTranslation);
+    if (track) {
+      if (track === this.youtubeTrack) return;
+      this.youtubeTrack = track;
+      return this.useCues(track.cues, track.paired, track.language);
+    }
+    if (this.prepared) return;
     this.loadTranscript();
     if (this.active || this.video !== video || this.manualStop === this.scanKey ||
+        Date.now() < this.overlay.youtubeCaptions?.waitUntil ||
         Date.now() < this.retryAfter || video.seeking || video.duration - video.currentTime < 1 ||
         !AudioTranscriptScan.eligible(video)) return;
     // Prefer timed text. When only buffered speech is available, switch from
@@ -206,7 +216,7 @@ class CaptionTimeline {
     }
     const cues = track.cues;
     if (!cues?.length) {
-      if (this.rows && !this.firstRow && !this.scanner) this.stop();
+      if (this.rows && !this.firstRow && !this.scanner && !this.prepared && !this.youtubeTrack) this.stop();
       return false;
     }
     const language = track.language.split('-')[0];
@@ -217,10 +227,21 @@ class CaptionTimeline {
       this.enabledTarget = target;
       target.mode = 'hidden';
     }
-    const paired = target?.cues;
+    this.youtubeTrack = null;
+    return this.useCues(cues, target?.cues, language);
+  }
+
+  useCues(cues, paired, language) {
     const lastTarget = paired?.[paired.length - 1];
     if (this.lastCue === cues[cues.length - 1] && this.lastTargetCue === lastTarget && this.rows) return true;
     this.scanner?.cancel();
+    if (this.prepared?.automatic) {
+      this.prepared = null;
+      this.active = false;
+      this.scans.delete(this.video);
+    }
+    this.busy = null;
+    this.opening = null;
     this.lastCue = cues[cues.length - 1];
     this.lastTargetCue = lastTarget;
     const plainText = cue => (cue.text?.includes('<') ? cue.getCueAsHTML?.().textContent || cue.text : cue.text || '').trim();
@@ -239,8 +260,8 @@ class CaptionTimeline {
         const score = overlap / Math.max(row.end - row.start, cue.endTime - cue.startTime);
         if (score < best) continue;
         const text = plainText(cue);
-        if (text) {
-          row.result = { translatedText: text, provider: 'Phụ đề gốc' };
+        if (text && !globalThis.ZynoAudioUtils?.isCaptionLoop(text)) {
+          row.result = { translatedText: text, provider: this.youtubeTrack?.translated ? 'YouTube tự dịch' : 'Phụ đề gốc' };
           best = score;
         }
       }
@@ -290,7 +311,8 @@ class CaptionTimeline {
   }
 
   use(rows, language) {
-    this.rows = rows.filter(row => row.text && row.start >= 0 && row.end > row.start);
+    this.rows = rows.filter(row => row.text && row.start >= 0 && row.end > row.start &&
+      !globalThis.ZynoAudioUtils?.isCaptionLoop(row.text));
     if (!this.rows.length) return this.stop();
     this.language = language;
     if (!this.active) {
@@ -354,7 +376,13 @@ class CaptionTimeline {
       }
     }
     if (this.opening) current = this.opening;
-    const boundary = Math.min(this.opening ? this.openingUntil : current?.end ?? Infinity, this.rows[lo]?.start ?? Infinity);
+    // Keep the previous line through a brief natural breath. Never resurrect
+    // a line after a seek or extend beyond the next cue or a long silence.
+    const next = this.rows[lo]?.start ?? Infinity;
+    if (!current && this.current && this.current === this.rows[lo - 1] &&
+        next - this.current.end <= 0.45 && now < next) current = this.current;
+    const end = this.opening ? this.openingUntil : current?.end;
+    const boundary = Math.min(end > now ? end : Infinity, next);
     this.scheduleTick(boundary - now);
     if (this.current !== current) {
       if (!current) this.clearLine();
@@ -425,7 +453,7 @@ class CaptionTimeline {
     const segment = {
       session: this.session, direction: ja ? 'ja-vi' : 'vi-ja', sourceText: row.text,
       pending: !row.result && this.overlay.config.whisperShowTranslation !== false && row.text.length <= 500,
-      recovered: this.opening === row, mediaKey: this.scanKey, start: row.start, end: row.end,
+      recoveredBy: row.recoveredBy, recovered: this.opening === row, mediaKey: this.scanKey, start: row.start, end: row.end,
       capturedAt: Date.now(), japaneseText: ja ? row.text : translated,
       vietnameseText: ja ? translated : row.text, translatedText: translated,
       translationProvider: result.provider, warning: result.warning

@@ -44,3 +44,38 @@ test('discourse markers tolerate fillers, leave continued sentences to the trans
   assert.equal(translate('あの、これからは学校へ行きます。'), '');
   assert.equal(translate('全部合わせていくらですか？'), '');
 });
+
+test('spoken requests preserve pace, polarity and time without guessing a longer sentence', () => {
+  for (const [source, expected] of [
+    ['もう少しゆっくり話してもらえませんか？', 'Bạn có thể nói chậm hơn một chút được không?'],
+    ['もうちょっと大きな声で読んでいただけますか。', 'Bạn có thể đọc to hơn một chút được không?'],
+    ['朝ごはんはまだ食べていません。', 'Vẫn chưa ăn bữa sáng.'],
+    ['本はまだ読んでないの？', 'Vẫn chưa đọc sách?'],
+    ['午後三時半です。', '3 giờ rưỡi chiều.'],
+    ['午前９時ごろですか？', 'Khoảng 9 giờ sáng?'],
+    ['十じ？', '10 giờ?'],
+    ['午後十五時。', ''], ['一時停止してください。', ''], ['午前九時からです。', ''],
+    ['まだ読んでいませんが、明日読みます。', ''], ['ゆっくり話してもいいですか。', '']
+  ]) assert.equal(translate(source), expected, source);
+});
+
+test('listener responses preserve the whole utterance without inventing a time', () => {
+  assert.equal(translate('えっと、夜の八時半に。'), 'Ừm, lúc 8 giờ rưỡi tối.');
+  assert.equal(translate('うん、朝は七時ごろに。ええ。'), 'Ừ, khoảng 7 giờ sáng. Vâng.');
+  assert.equal(translate('はい、午後二時です。'), 'Vâng, 2 giờ chiều.');
+  assert.equal(translate('はい、午前三時に出発します。'), '');
+  assert.equal(translate('うん、昼は三時から五時まで。'), '');
+});
+
+test('shopping and item lists retain all nouns, acknowledgements and unfinished enumerations', () => {
+  for (const [source, expected] of [
+    ['スーパーで焼き魚弁当を買いました。', 'Đã mua cơm hộp cá nướng ở siêu thị.'],
+    ['ローソンのはい、唐揚げ弁当を買って。', 'Mua cơm hộp gà chiên của Lawson…'],
+    ['お茶とおにぎりをください。', 'Cho tôi trà và cơm nắm.'],
+    ['豆腐とはいえっとあとみそ汁。', 'Đậu phụ và canh miso.'],
+    ['えと、肉と野菜と。', 'Ừm, thịt và rau…'],
+    ['卵と、魚と野菜が入っています。', 'Bên trong có trứng, cá và rau.'],
+    ['野菜と未知の食材と肉。', ''], ['昨日の弁当を買った。', ''], ['本を買って帰った。', ''],
+    ['魚と野菜が入っていません。', ''], ['卵とパンを買っていません。', '']
+  ]) assert.equal(translate(source), expected, source);
+});

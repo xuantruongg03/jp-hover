@@ -4,7 +4,7 @@
 try {
   importScripts('constant.js');
 } catch (e) {}
-if (typeof importScripts === 'function') importScripts('utils/lexicon.js', 'utils/phrase_translation.js');
+if (typeof importScripts === 'function') importScripts('utils/lexicon.js', 'utils/phrase_translation.js', 'offscreen/audio_utils.js');
 const lookupOffline = globalThis.JpLexicon?.createReader();
 
 const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFAULT_SETTINGS)
@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS = (typeof JPConstants !== 'undefined' && JPConstants.DEFA
     whisperBrowserTranslation: 'local',
     whisperUseTimeline: true,
     whisperAutoYouTube: true,
+    whisperYouTubeTranslation: false,
     whisperPreloadTranslation: false,
     whisperEndpoint: 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: 'Systran/faster-whisper-small',
@@ -276,6 +277,7 @@ async function startSession(tabId, overrideConfig, auto) {
     whisperBrowserDevice: savedSettings.whisperBrowserDevice || 'auto',
     whisperBrowserTranslation: savedSettings.whisperBrowserTranslation || 'local',
     whisperUseTimeline: savedSettings.whisperUseTimeline !== false,
+    whisperYouTubeTranslation: savedSettings.whisperYouTubeTranslation === true,
     whisperPreloadTranslation: savedSettings.whisperPreloadTranslation === true,
     whisperEndpoint: savedSettings.whisperEndpoint || 'http://127.0.0.1:8000/v1/audio/transcriptions',
     whisperModel: savedSettings.whisperModel || 'Systran/faster-whisper-small',
@@ -690,6 +692,9 @@ async function translateLiveCaptionText(text, sourceLang, targetLang, config = {
       if (result?.skipped) return result;
       if (result?.empty) return { warning: 'Bộ dịch không trả về nội dung cho câu này.' };
       if (result?.lineError) return { warning: 'Không dịch được câu này. Đang tiếp tục với câu sau.' };
+      if (result?.translatedText && globalThis.ZynoAudioUtils?.isCaptionLoop(result.translatedText)) {
+        return { warning: 'Bản dịch lặp bất thường. Hãy kiểm tra câu gốc.' };
+      }
       if (result?.translatedText) {
         const out = { translatedText: result.translatedText, provider: result.provider };
         if (liveCaptionState.startedAt === session) setLiveTranslationCache(cacheKey, out);
@@ -1083,7 +1088,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const session = liveCaptionState.startedAt;
       const seq = ++liveCaptionState.segmentSeq;
       const cleanText = String(msg.text || '').trim();
-      if (!cleanText) return;
+      if (!cleanText || globalThis.ZynoAudioUtils?.isCaptionLoop(cleanText)) return;
 
       const { sourceLang, targetLang } = resolveLiveCaptionLanguages(
         cleanText,
@@ -1103,6 +1108,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         targetLang,
         direction: `${sourceLang}-${targetLang}`,
         detectedLanguage: msg.detectedLanguage || '',
+        recoveredBy: msg.recoveredBy,
         durationMs: msg.durationMs || 0,
         latencyMs: msg.latencyMs || 0,
         speechEndedAt: msg.speechEndedAt,

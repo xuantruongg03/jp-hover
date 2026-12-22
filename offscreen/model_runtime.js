@@ -7,7 +7,9 @@ function configureRuntimeEnv() {
   // Disable duplicate CacheStorage copy for local extension .wasm files
   env.useWasmCache = false;
   // Transformers.js sets high-performance by default. Chrome on Windows
-  // ignores that hint, so let the browser select the adapter.
+  // ignores that hint, so let the browser select the adapter. The bundled
+  // ORT WASM bridge also supplies its own hint on the native WebGPU path.
+  // Its requestAdapter call omits that property on Windows (see test).
   if (env.backends?.onnx?.webgpu) delete env.backends.onnx.webgpu.powerPreference;
 
   if (env.backends && env.backends.onnx && env.backends.onnx.wasm) {

@@ -125,6 +125,25 @@
     return new Uint8Array(buffer);
   }
 
+  // Shared by audio, timed tracks and translation. Token IDs vary across
+  // backends. Ignore punctuation, zero-width characters and width variants.
+  function isCaptionLoop(value) {
+    const clean = String(value || '').normalize('NFKC').toLowerCase().replace(/\p{Cf}/gu, '');
+    const compact = clean.replace(/[\s\p{P}]+/gu, '');
+    if (/(\p{L}.{1,39}?)\1{3,}/u.test(compact)) return true;
+    // A decoder may alternate endings or insert a filler every few copies.
+    const parts = clean.split(/[、。！？!?…,，\n]+/u).map(t => t.replace(/\s+/gu, '')).filter(Boolean);
+    if (parts.length < 5) return false;
+    const counts = new Map();
+    for (const part of parts) {
+      if (part.length < 3 || !/\p{L}/u.test(part)) continue;
+      const n = (counts.get(part) || 0) + 1;
+      if (n >= 4 && n / parts.length >= 0.65) return true;
+      counts.set(part, n);
+    }
+    return false;
+  }
+
   /**
    * Check if Whisper output is empty, repetitive garbage, or a known silence hallucination.
    */
@@ -140,10 +159,7 @@
       if (HALLUCINATION_PATTERNS[i].test(clean)) return true;
     }
 
-    // Other ASR backends may not expose decoder steps. Ignore punctuation
-    // and spaces so e.g. repeated 「このように、」 cannot flood the overlay.
-    const compact = clean.normalize('NFKC').replace(/[\s\p{P}]+/gu, '');
-    if (/(.{2,40}?)\1{3,}/u.test(compact)) return true;
+    if (isCaptionLoop(clean)) return true;
 
     // Detect degenerate single-character/syllable loops (e.g. "ああああああああ" or "wwwwwwww")
     if (/^(.)\1{7,}$/u.test(clean.replace(/\s+/g, ''))) {
@@ -216,6 +232,7 @@
     downsampleFloat32,
     concatFloat32Arrays,
     encodeWavPcm16,
+    isCaptionLoop,
     isLikelyWhisperHallucination,
     parseWhisperResponse,
     resolveWhisperConfig
