@@ -468,7 +468,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let status;
     try {
       const info = await localCaptionRequest('health');
-      status = 'ZYNO Local sẵn sàng · ' + info.model;
+      status = browserModel.value === 'native-ja' && !info.music
+        ? 'Cần cập nhật ZYNO Local. Chạy lại backend/start.py --install.'
+        : 'ZYNO Local sẵn sàng · ' + info.model;
     } catch (error) {
       status = error.message;
     }

@@ -139,3 +139,89 @@ test('live filter ignores old audio after navigation and bounds the backlog on a
   assert.equal(events.length, 1);
   caption.close();
 });
+
+test('auto mode tracks changes, avoids re-filtering clean speech and keeps uncertain short tails stable', async () => {
+  const scores = [.04, .27, .15, .05, .19, .22];
+  const calls = [];
+  const caption = model(async (url, { body }) => {
+    const route = new URL(url).pathname;
+    calls.push(route);
+    if (route === '/health') return Response.json({ api: 1, music: true, model: 'CPU' });
+    if (route === '/music') {
+      assert.equal(body.length, 32000);
+      return Response.json({ score: scores.shift() });
+    }
+    assert.equal(route, '/clean');
+    return new Response(body);
+  }, 'native-ja');
+  await caption.load();
+  const applied = [];
+  let active = false;
+  for (let i = 0; i < 6; i++) {
+    const pcm = new Int16Array(64000).fill(53);
+    const processed = await caption.clean(pcm, active);
+    if (processed) assert.deepEqual(processed, pcm);
+    active = !!processed;
+    applied.push(active);
+  }
+  assert.deepEqual(applied, [false, true, true, false, false, true]);
+  assert.equal(await caption.clean(new Int16Array(1000)), null);
+  assert.ok(await caption.clean(new Int16Array(1000), true));
+  assert.equal(calls.filter(v => v === '/music').length, 6);
+  assert.equal(calls.filter(v => v === '/clean').length, 4);
+  await assert.rejects(model(() => Response.json({ api: 1 }), 'native-ja').load(), /cập nhật/);
+  await assert.rejects(model(() => Response.json({}), 'native-ja').clean(new Int16Array(16000)), /không hợp lệ/);
+  assert.equal(model(assert.fail, 'native-raw').denoise, false);
+});
+
+test('live music detection uses rolling audio, limits requests and resets on generation change', async () => {
+  let calls = 0;
+  const cap = model(async (url, { body }) => {
+    if (url.endsWith('/music')) {
+      assert.ok(body.length >= 14400 && body.length <= 32000);
+      calls++;
+      return Response.json({ score: calls === 1 ? .80 : .03 });
+    }
+    assert.ok(url.endsWith('/clean'));
+    return new Response(new Int16Array(body.length));
+  }, 'native-ja');
+  const out = [];
+  async function batch(n, generation) {
+    cap.filterLive(new Float32Array(2560).fill(.5), n, generation,
+      (pcm, energy, time) => out.push([energy, time]), assert.fail);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  for (let n = 0; n < 16; n++) await batch(n, 1);
+  assert.equal(calls, 3);
+  assert.deepEqual(out.map(([energy]) => energy), [...Array(5).fill(.5), ...Array(5).fill(0), ...Array(6).fill(.5)]);
+  await batch(16, 2);
+  assert.equal(cap.live.history.length, 2560);
+  assert.deepEqual(out.at(-1), [.5, 16]);
+});
+
+test('scanner bypass keeps original samples, clock and noise threshold', async () => {
+  const s = scan();
+  s.autoFilter = true;
+  const mono = new Float32Array(36000).fill(.011);
+  const chunks = [];
+  s.sendPcm = async samples => { chunks.push(samples.length); return { bypass: true }; };
+  await s.consume({ numberOfChannels: 1, getChannelData: () => mono }, 2);
+  assert.equal(s.cursor, 4.25);
+  assert.equal(s.samples, 0);
+  assert.equal(s.wasMusic, false);
+  assert.equal(s.preRoll.at(-1).frame[0], mono[0]);
+  assert.deepEqual(chunks, [32000, 7200]);
+});
+
+test('subsecond media packets accumulate detector context without duplicate frames or seek leakage', async () => {
+  const s = scan();
+  s.autoFilter = true;
+  const sizes = [];
+  const audio = { numberOfChannels: 1, getChannelData: () => new Float32Array(4800) };
+  s.sendPcm = async samples => { sizes.push(samples.length); return { bypass: true }; };
+  for (let i = 0; i < 4; i++) await s.consume(audio, 2 + i * .3);
+  assert.deepEqual(sizes, [4800, 9600, 14400, 19200]);
+  assert.ok(Math.abs(s.cursor - 3.2) < .00001);
+  await s.consume(audio, 9);
+  assert.equal(sizes.at(-1), 4800);
+});

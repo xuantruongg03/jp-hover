@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const [modelDir, audio, ...following] = process.argv.slice(2);
-const native = ['native-ja', 'native-clean'].includes(modelDir);
+const native = ['native-ja', 'native-clean', 'native-raw'].includes(modelDir);
 const online = audio?.startsWith('https://www.youtube.com/watch?');
 if (following.length && (online || following.some(file => /^https?:/u.test(file)))) {
   throw new Error('Run each public URL separately, without local media fixtures.');

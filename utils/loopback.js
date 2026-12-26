@@ -1,6 +1,6 @@
 // Available only to extension pages. Never accept an address from page content.
 async function localCaptionRequest(action, body = {}, signal) {
-  const audio = action === 'clean' || action === 'speech';
+  const audio = action === 'clean' || action === 'speech' || action === 'music';
   const mime = audio ? 'application/octet-stream' : 'application/json';
   const timeout = AbortSignal.timeout(action === 'health' ? 1800 : 8000);
   let response;

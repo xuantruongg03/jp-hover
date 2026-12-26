@@ -34,11 +34,11 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get('X-Zyno-Local') != '1'
                 or not re.fullmatch(r'chrome-extension://[a-p]{32}', self.headers.get('Origin', ''))):
             return self.respond(403)
-        if self.path not in ('/health', '/clean', '/speech', '/translate'):
+        if self.path not in ('/health', '/clean', '/speech', '/translate', '/music'):
             return self.respond(404)
         if self.headers.get('Transfer-Encoding') or not self.headers.get('Content-Length', '').isdigit():
             return self.respond(400)
-        audio = self.path in ('/clean', '/speech')
+        audio = self.path in ('/clean', '/speech', '/music')
         length = int(self.headers['Content-Length'])
         if length > (MAX_AUDIO if audio else 4096):
             return self.respond(413)
@@ -52,7 +52,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(400)
             engine = self.server.engine
             if self.path == '/health':
-                return self.respond(200, {'api': 1, 'model': engine.label})
+                return self.respond(200, {'api': 1, 'model': engine.label, 'music': True})
             if self.path == '/translate':
                 payload = json.loads(data)
                 text = payload.get('text') if isinstance(payload, dict) else None
@@ -62,6 +62,8 @@ class Handler(BaseHTTPRequestHandler):
             if length == 0 or length % 2:
                 return self.respond(400)
             pcm = np.frombuffer(data, '<i2').astype(np.float32) / 32768
+            if self.path == '/music':
+                return self.respond(200, {'score': engine.music(pcm)})
             if self.path == '/clean':
                 cleaned = engine.clean(pcm)
                 if cleaned.size != pcm.size or not np.isfinite(cleaned).all():

@@ -744,8 +744,9 @@
           return false;
         }
         const generation = captureGeneration;
-        browserCaption.clean(new Int16Array(bytes.buffer)).then(samples => {
+        browserCaption.clean(new Int16Array(bytes.buffer), msg.wasMusic).then(samples => {
           if (generation !== captureGeneration) return sendResponse({ cancelled: true });
+          if (!samples) return sendResponse({ bypass: true });
           const data = new Uint8Array(samples.buffer);
           let binary = '';
           for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192));

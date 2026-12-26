@@ -1,12 +1,20 @@
 """Pinned data only. Never download during inference."""
 import hashlib
 import shutil
+import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
 
 ROOT = 'https://github.com/baijunjie/realtime-translator/releases/download/models-v1/'
 FILTER = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/'
+CED = 'sherpa-onnx-ced-tiny-audio-tagging-2024-04-19'
+CED_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/audio-tagging-models/' + CED + '.tar.bz2'
+CED_DIGEST = '84baf315b57d61aa69480c4fee878dab54cbc7be3e877db334e65d8b087e23c3'
+CED_FILES = {
+    'model.int8.onnx': '73aa22e783115f6a4ae169b36089907e07d0fd44795595eddea9c1bfc74cc945',
+    'class_labels_indices.csv': 'cdd1049833c4b86127c2773ac0d14a2754b6a6d0d1798002ed5c66e699708429',
+}
 MODELS = {
     'sense-voice-model.int8.onnx': 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51',
     'sense-voice-tokens.txt': 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc',
@@ -25,6 +33,33 @@ def matches(path, digest):
         return False
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest() == digest
+
+
+def prepare_detector(directory: Path, install: bool):
+    if all(matches(directory / ('ced-' + name), digest) for name, digest in CED_FILES.items()):
+        return
+    if not install:
+        raise SystemExit('Thiếu bộ nhận diện nhạc CED Tiny. Chạy lại với --install.')
+    print('Đang tải CED Tiny', flush=True)
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        archive = Path(work) / 'ced.tar.bz2'
+        with urllib.request.urlopen(CED_URL, timeout=90) as response, archive.open('wb') as out:
+            shutil.copyfileobj(response, out, 1024 * 1024)
+        if not matches(archive, CED_DIGEST):
+            raise SystemExit('Sai SHA-256 của gói CED Tiny.')
+        # Read only the two named regular files. Never unpack paths from the tar.
+        with tarfile.open(archive, 'r:bz2') as tar:
+            for name, digest in CED_FILES.items():
+                member = tar.getmember(CED + '/' + name)
+                if not member.isfile() or member.size > 8 * 1024 * 1024:
+                    raise SystemExit('Tệp CED Tiny không hợp lệ.')
+                data = Path(work) / name
+                with tar.extractfile(member) as source, data.open('wb') as out:
+                    shutil.copyfileobj(source, out)
+                if not matches(data, digest):
+                    raise SystemExit('Sai SHA-256 của ' + name)
+            for name in CED_FILES:
+                (Path(work) / name).replace(directory / ('ced-' + name))
 
 
 def prepare(directory: Path, size: str, install: bool):
@@ -49,3 +84,4 @@ def prepare(directory: Path, size: str, install: bool):
             if not matches(partial, digest):
                 raise SystemExit(f'Sai SHA-256 của {name}. Không cài đặt.')
             partial.replace(path)
+    prepare_detector(directory, install)

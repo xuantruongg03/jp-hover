@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 
 async function run(model, file) {
-  assert.ok(['native-clean', 'native-ja'].includes(model) && file);
+  assert.ok(['native-clean', 'native-ja', 'native-raw'].includes(model) && file);
   const audio = fs.readFileSync(file).toString('base64');
   const ctx = await chromium.launchPersistentContext('', {
     ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: 'chrome' }),

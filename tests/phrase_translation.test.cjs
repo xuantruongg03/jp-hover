@@ -210,3 +210,67 @@ test('shopping keeps garment, colour, demonstrative and verb across short replie
     assert.equal(translate(line), '');
   }
 });
+
+test('household actions keep topic, negation, and interrogative intent', () => {
+  assert.equal(translate('あなたは？'), 'Còn bạn thì sao?');
+  assert.equal(translate('君は？'), 'Còn bạn thì sao?');
+  assert.equal(translate('その窓も開けますか？'), 'Có cần mở cửa sổ đó nữa không?');
+  assert.equal(translate('この箱を閉じてください。'), 'Xin hãy đóng hộp này.');
+  assert.equal(translate('カーテンを開けないでください。'), 'Xin đừng mở rèm cửa.');
+  assert.equal(translate('ドアをまだ閉めていません。'), 'Vẫn chưa đóng cửa.');
+  assert.equal(translate('その扉はどうしますか？'), 'Còn cửa đó thì sao?');
+  for (const ambiguous of ['君は', 'その窓を閉めてくださいませんか？', '開けるとはどういうことですか？']) {
+    assert.equal(translate(ambiguous), '');
+  }
+});
+
+test('a recent explicit topic is required to disambiguate the kana for door', () => {
+  const context = ['扉を開けました。'];
+  assert.equal(translate.inContext('このとを閉めてください。', context).text, 'この戸を閉めてください。');
+  assert.equal(translate.inContext('とはどうしますか？', ['明日は雨ですね。']), undefined);
+  assert.equal(translate.inContext('とはどういう意味ですか？', context), undefined);
+  assert.equal(translate.inContext('窓とは違います。', context), undefined);
+  assert.equal(translate.inContext('そのとは閉めてください。', []), undefined);
+});
+
+test('location, presence and putting something in a container preserve their roles', () => {
+  assert.equal(translate('先週、傘はどこにありましたか？'), 'Tuần trước, ô đã ở đâu?');
+  assert.equal(translate('来月も財布に入れますか？'), 'Tháng sau, cũng bỏ vào ví phải không?');
+  assert.equal(translate('いいえ、鍵をその箱に入れます。'), 'Không, bỏ chìa khóa vào hộp đó.');
+  assert.equal(translate('この本はあの部屋にありますか？'), 'Sách này ở trong căn phòng kia phải không?');
+  assert.equal(translate('その箱に入れません。'), 'Không bỏ vào hộp đó.');
+  assert.equal(translate('その学校に入れますか？'), '');
+  assert.equal(translate('来週の月曜日にあります。'), '');
+  assert.equal(translate('すみませんお手洗いはどこですわ？'), 'Xin lỗi, nhà vệ sinh ở đâu?');
+});
+
+test('contextual homophones need the matching prior question', () => {
+  assert.equal(translate.inContext('はい、空いています。', ['その窓は開いていますか？']).text, 'はい、開いています。');
+  assert.equal(translate.inContext('はい、空いています。', ['今晩は空いていますか？']), undefined);
+  const order = 'その白いシャツを期待です。';
+  assert.equal(translate.inContext(order, ['どのシャツを着ますか？']).text, 'その白いシャツを着たいです。');
+  assert.equal(translate.inContext(order, []), undefined);
+  assert.equal(translate.inContext('来年を期待です。', ['何を着ますか。']), undefined);
+  assert.equal(translate('明日どの帽子をかぶりますか。'), 'Ngày mai bạn sẽ đội mũ nào?');
+});
+
+test('joined introductions, family, age and travel retain the complete utterance', () => {
+  assert.equal(translate('初めまして。どうぞよろしくお願いいたします。'), 'Rất vui được gặp bạn. Mong bạn giúp đỡ.');
+  assert.equal(translate('こんばんは、お入りください。'), 'Chào buổi tối. Mời bạn vào.');
+  assert.equal(translate('はじめましてよろしくお願いしますが、もう時間です。'), '');
+  assert.equal(translate('母の年は５１です。'), 'Mẹ 51 tuổi.');
+  assert.equal(translate('父の歳は450です。'), '');
+  assert.equal(translate('来年の春休みも姉の家に行きますか？'), 'Kỳ nghỉ xuân năm sau, bạn cũng đến nhà chị gái không?');
+  assert.equal(translate('去年の冬休み、どこへ行きましたか？'), 'Kỳ nghỉ đông năm ngoái, bạn đã đi đâu?');
+  assert.equal(translate('叔父の家に行きませんか？'), '');
+});
+
+test('month days do not become quantities, and wearing a hat differs from putting on clothes', () => {
+  assert.equal(translate('来月の十三日です。'), 'Ngày 13 tháng sau.');
+  assert.equal(translate('先月の４日ですか？'), 'Ngày 4 tháng trước phải không?');
+  assert.equal(translate('花子さん、試験は今月ですか？'), '花子さん, kỳ thi là tháng này phải không?');
+  assert.equal(translate('今月の32日です。'), '');
+  assert.equal(translate('今月の五日間です。'), '');
+  assert.equal(translate('あれも被ってください。'), 'Xin hãy đội cái kia nữa.');
+  assert.equal(translate('これをかぶりません。'), 'Tôi không đội cái này.');
+});

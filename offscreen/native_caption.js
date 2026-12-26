@@ -2,17 +2,53 @@
 // to an internet provider or starts a second browser model.
 class NativeCaption {
   constructor(config, onStatus) {
-    this.denoise = config.whisperBrowserModel === 'native-clean';
+    this.autoFilter = config.whisperBrowserModel === 'native-ja';
+    this.denoise = this.autoFilter || config.whisperBrowserModel === 'native-clean';
     this.onStatus = onStatus;
     this.controller = new AbortController();
   }
 
   async load() {
     const info = await localCaptionRequest('health', {}, this.controller.signal);
-    this.onStatus('ZYNO Local · ' + (this.denoise ? 'GTCRN · ' : '') + info.model);
+    if (this.autoFilter && !info.music) throw Error('Cần cập nhật ZYNO Local bằng backend/start.py --install.');
+    this.label = info.model;
+    this.showFilter(!this.autoFilter && this.denoise);
   }
 
-  clean(samples) {
+  showFilter(enabled) {
+    if (!this.label || enabled === this.filterShown) return;
+    this.filterShown = enabled;
+    const filter = enabled ? 'Lọc nền · ' : this.autoFilter ? 'Tự động · ' : '';
+    this.onStatus('ZYNO Local · ' + filter + this.label);
+  }
+
+  async detect(samples, wasMusic) {
+    // A higher threshold for switching on than switching off keeps short
+    // drum breaks from toggling the filter. Ignore unreliable short tails.
+    if (samples.length < 14400) return !!wasMusic;
+    const { score } = await localCaptionRequest('music', samples.subarray(-32000), this.controller.signal);
+    if (!Number.isFinite(score)) throw Error('Bộ nhận diện nhạc trả dữ liệu không hợp lệ.');
+    return score >= (wasMusic ? 0.10 : samples.length < 22400 ? 0.25 : 0.20);
+  }
+
+  async clean(samples, wasMusic = false, live = null) {
+    if (this.autoFilter) {
+      let enabled;
+      if (live) {
+        // Keep two seconds locally, send just one classifier window per
+        // ~800 ms. GTCRN still receives only the small block with context.
+        if (live.history.length >= 14400 && live.sinceCheck >= 12800) {
+          live.sinceCheck = 0;
+          live.music = await this.detect(live.history, live.music);
+          if (this.live !== live) return null;
+        }
+        enabled = !!live.music;
+      } else {
+        enabled = await this.detect(samples, wasMusic);
+      }
+      this.showFilter(enabled);
+      if (!enabled) return null;
+    }
     return localCaptionRequest('clean', samples, this.controller.signal);
   }
 
@@ -21,7 +57,7 @@ class NativeCaption {
   // Run at most one call at a time and cap waiting audio at half a second.
   filterLive(pcm, time, generation, deliver, fail) {
     if (this.live?.generation !== generation) {
-      this.live = { generation, frames: [], count: 0, tail: new Int16Array(0) };
+      this.live = { generation, frames: [], count: 0, tail: new Int16Array(0), history: new Int16Array(0), sinceCheck: 0 };
     }
     const state = this.live;
     if (state.failed) return;
@@ -43,12 +79,26 @@ class NativeCaption {
     }
     offset = state.tail.length;
     state.tail = input.slice(-3200);
+    if (this.autoFilter) {
+      const keep = state.history.subarray(-Math.max(1, 32000 - state.count));
+      const history = new Int16Array(keep.length + state.count);
+      history.set(keep);
+      history.set(input.subarray(offset), keep.length);
+      state.sinceCheck += state.count;
+      state.history = history;
+    }
     state.frames = [];
     state.count = 0;
-    this.clean(input).then(clean => {
+    this.clean(input, false, state).then(clean => {
       if (this.live !== state || state.failed) return;
       state.busy = false;
       for (const frame of frames) {
+        if (!clean) {
+          let power = 0;
+          for (const value of frame.pcm) power += value * value;
+          deliver(frame.pcm, Math.sqrt(power / frame.pcm.length), frame.time);
+          continue;
+        }
         const voice = clean.subarray(offset, offset + frame.pcm.length);
         offset += frame.pcm.length;
         let energy = 0;
@@ -83,7 +133,7 @@ class NativeCaption {
     return version === this.translationVersion ? result : { skipped: true };
   }
 
-  // The service loads all three models before accepting requests.
+  // The service loads all models before accepting requests.
   prepareTranslation() {}
   warmChrome() {}
   resetTranslation() { this.translationVersion = (this.translationVersion || 0) + 1; }

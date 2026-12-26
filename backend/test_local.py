@@ -10,13 +10,16 @@ import unittest
 
 import numpy as np
 
-from engine import Engine, transcript
-from models import matches, prepare
+from engine import Engine, transcript, verified_clock
+from models import matches, prepare, prepare_detector
 from run import MAX_AUDIO, Server
 
 
 class Stub:
     label = 'test'
+    def music(self, samples):
+        return .75 if len(samples) >= 14400 else 0
+
     def clean(self, samples):
         return samples * .5
 
@@ -43,7 +46,7 @@ class Loopback(unittest.TestCase):
     def call(self, path, body=b'{}', **headers):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=2)
         data = {'Origin': 'chrome-extension://' + 'a' * 32, 'X-Zyno-Local': '1',
-                'Content-Type': 'application/octet-stream' if path in ('/speech', '/clean') else 'application/json'}
+                'Content-Type': 'application/octet-stream' if path in ('/speech', '/clean', '/music') else 'application/json'}
         try:
             conn.request('POST', path, body, {**data, **headers})
             res = conn.getresponse()
@@ -66,6 +69,50 @@ class Loopback(unittest.TestCase):
         ]:
             self.assertEqual(self.call(path, body)[0], status)
         self.assertEqual(self.call('/clean', b'12', **{'Content-Type': 'text/plain'})[0], 415)
+
+    def test_music_route_is_local_only_and_validates_audio(self):
+        self.assertEqual(self.call('/music', b'123')[0], 400)
+        self.assertEqual(self.call('/music', bytes(MAX_AUDIO + 2))[0], 413)
+        self.assertEqual(self.call('/music', bytes(32000), Origin='https://youtube.com')[0], 403)
+        self.assertEqual(json.loads(self.call('/music', bytes(32000))[1])['score'], .75)
+        self.assertTrue(json.loads(self.call('/health')[1])['music'])
+
+    def test_detector_limits_history_and_bypasses_silence_or_tiny_input(self):
+        engine = Engine.__new__(Engine)
+        engine.tagger_lock = threading.Lock()
+        calls = []
+        fake = SimpleNamespace(accept_waveform=lambda hz, x: calls.append((hz, len(x))))
+        engine.tagger = SimpleNamespace(create_stream=lambda: fake, compute=lambda stream: [
+            SimpleNamespace(index=0, prob=.94), SimpleNamespace(index=137, prob=.223456)])
+        self.assertEqual(engine.music(np.zeros(32000)), 0)
+        self.assertEqual(engine.music(np.ones(8000)), 0)
+        self.assertEqual(engine.music(np.ones(80000)), .2235)
+        self.assertEqual(calls, [(16000, 32000)])
+
+    def test_clock_repair_requires_agreement_and_same_surrounding_speech(self):
+        bad, good = '午後、五日です。', '午後、六時です。'
+        self.assertTrue(verified_clock(bad, good, '午後六時です。'))
+        self.assertFalse(verified_clock(bad, good, '午後五時です。'))
+        self.assertFalse(verified_clock(bad, good, '午後六時ではありません。'))
+        self.assertFalse(verified_clock(bad, '朝六時です。', '朝六時です。'))
+        self.assertFalse(verified_clock('来月の五日です。', good, good))
+        engine = Engine.__new__(Engine)
+        engine.speech_lock = threading.Lock()
+        calls = []
+        def decode(pcm, rate=1):
+            calls.append(rate)
+            return {'text': bad if rate == 1 else good}
+        engine._decode = decode
+        self.assertEqual(engine.transcribe(np.ones(64000))['text'], bad)
+        self.assertEqual(engine.transcribe(np.ones(24000))['text'], good)
+        self.assertEqual(calls, [1, 1, .96, 1.04])
+
+    def test_detector_integrity_required_for_offline_start(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            (directory / 'ced-model.int8.onnx').write_bytes(b'broken')
+            with self.assertRaises(SystemExit):
+                prepare_detector(directory, False)
 
     def test_pcm_endpoints_and_translation(self):
         pcm = np.array([-32768, -7000, 0, 2000, 32766], '<i2')
@@ -90,6 +137,7 @@ class Loopback(unittest.TestCase):
                                  timestamps=[i/10 for i in range(10)])
         value = transcript(result)
         self.assertEqual(value['text'], '旅行。 今日は？')
+        self.assertEqual(transcript(result, .96)['boundaries'][0]['seconds'], .48)
         self.assertEqual(value['boundaries'], [{'index': 4, 'seconds': .5}])
         result.text = '旅行。明日は？'
         self.assertEqual(transcript(result)['boundaries'], [])

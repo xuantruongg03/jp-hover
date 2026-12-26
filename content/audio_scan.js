@@ -14,7 +14,9 @@ class AudioTranscriptScan {
     this.levels = [];
     this.levelSum = this.levelCount = this.noiseGate = 0;
     const model = timeline.overlay.config.whisperBrowserModel;
-    this.denoise = model === 'native-clean';
+    this.native = Boolean(globalThis.JPConstants?.nativeCaption?.(model));
+    this.autoFilter = model === 'native-ja';
+    this.denoise = this.autoFilter || model === 'native-clean';
     this.sense = model === 'sense-ja' || globalThis.JPConstants?.nativeCaption?.(model);
     this.samples = this.quiet = 0;
     this.threshold = Math.max(0.003, Number(timeline.overlay.config.whisperSilenceThreshold) || 0.012);
@@ -135,23 +137,34 @@ class AudioTranscriptScan {
     if (!this.denoise) return this.consumeFrames(left, right, start, offset, limit);
     // Filter the analysis copy before detecting pauses. Do not alter the player.
     // Bound IPC even for a long local File and retain a little filter context.
-    for (let i = offset; i < limit && !this.done; i += 64000) {
-      const stop = Math.min(i + 64000, limit);
+    // Shorten the opening packet, then give the denoiser longer context
+    // on subsequent packets. Never wait for more data to fill a packet.
+    const block = this.autoFilter && this.cursor - this.start < 1 ? 32000 : 64000;
+    for (let i = offset; i < limit && !this.done; i += block) {
+      const stop = Math.min(i + block, limit);
       const mono = left.slice(i, stop);
       if (right) {
         for (let j = 0; j < mono.length; j++) mono[j] = (mono[j] + right[i + j]) / 2;
       }
       const at = start + i / 16000;
       const prefix = this.filterTail && Math.abs(this.filterEnd - at) < 0.05 ? this.filterTail : [];
+      if (!prefix.length) this.wasMusic = false;
       const input = new Float32Array(prefix.length + mono.length);
       input.set(prefix);
       input.set(mono, prefix.length);
       const result = await this.sendPcm(input, at, start + stop / 16000, true);
       if (this.done || !result) return;
+      // Very short MSE fragments must accumulate enough contiguous audio
+      // for the classifier. The extra prefix never advances the media clock.
+      this.filterTail = input.slice(this.autoFilter && mono.length < 14400 ? -14400 : -3200);
+      this.filterEnd = start + stop / 16000;
+      this.wasMusic = !result.bypass;
+      if (result.bypass) {
+        await this.consumeFrames(mono, null, at, 0, mono.length);
+        continue;
+      }
       const bytes = Uint8Array.from(atob(result.pcm), c => c.charCodeAt(0));
       if (bytes.length !== input.length * 2) throw Error('Sai độ dài âm thanh đã lọc.');
-      this.filterTail = input.slice(-3200);
-      this.filterEnd = start + stop / 16000;
       const clean = Float32Array.from(new Int16Array(bytes.buffer, prefix.length * 2), x => x / 32768);
       await this.consumeFrames(clean, null, at, 0, clean.length, mono);
     }
@@ -241,15 +254,32 @@ class AudioTranscriptScan {
       from = at;
     }
     this.rows.push({ start: from, end, text: result.text.slice(index).trim(), language, recoveredBy: result.recoveredBy });
+    // Resolve a homophone only when recent, adjacent speech establishes
+    // the topic. Do not pass dictionary rewrites to the external translator.
+    if (this.native && language === 'ja') {
+      for (let i = firstRow; i < this.rows.length; i++) {
+        const row = this.rows[i];
+        const recent = this.rows.slice(Math.max(0, i - 3), i).filter(r => row.start - r.end < 5);
+        const reading = globalThis.translatePhrase?.inContext?.(row.text, recent.map(r => r.text));
+        if (reading) {
+          row.text = reading.text;
+          row.recoveredBy = 'SenseVoice · ngữ cảnh';
+        }
+      }
+    }
     // Publish immediately. A second pass must never block this cue.
     this.timeline.tick();
     this.timeline.overlay.syncControlsUI();
     const previous = this.context;
     this.context = null;
     if (!this.automatic || !this.sense || language !== 'ja' || this.done || this.seeked ||
-        this.rows.length !== firstRow + 1 || start < this.video.currentTime + 3) return;
-    const current = this.context = { row: this.rows[firstRow], inputStart, samples };
+        (!this.native && this.rows.length !== firstRow + 1) || start < this.video.currentTime + 3) return;
+    // One batch may contain a greeting and a question. The question still
+    // benefits from the answer in the next batch. Keep the original audio
+    // including the greeting, but align a repair only to the relevant row.
+    const current = { row: this.rows[firstRow], inputStart, samples, multiple: this.rows.length > firstRow + 1 };
     if (previous && previous.row === this.rows[firstRow - 1]) await this.refine(previous, current);
+    if (!this.done && !this.seeked) this.context = { ...current, row: this.rows.at(-1) };
   }
 
   recognize(samples, start, end) {
@@ -264,7 +294,7 @@ class AudioTranscriptScan {
     let result;
     do {
       if (!this.video.paused && this.video.currentTime > end + 0.2 && !this.keepOpening(start)) return;
-      result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm, clean });
+      result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm, clean, wasMusic: this.wasMusic });
       if (result?.retry) await this.wait(80);
       if (this.done) return;
     } while (result?.retry);
@@ -292,7 +322,14 @@ class AudioTranscriptScan {
     const split = b.start - previous.inputStart;
     const cut = result.offsets?.find(t => t.seconds >= split - 0.12);
     if (!cut?.index || cut.seconds > split + 0.36 || cut.index >= result.text.length) return;
-    const candidate = [result.text.slice(0, cut.index).trim(), result.text.slice(cut.index).trim()];
+    const aligned = at => {
+      const t = result.offsets.find(p => p.seconds >= at - previous.inputStart - 0.12);
+      return t && t.seconds <= at - previous.inputStart + 0.30 ? t.index : null;
+    };
+    const left = previous.multiple ? aligned(a.start) : 0;
+    const right = current.multiple ? aligned(b.end) : result.text.length;
+    const candidate = [left == null ? '' : result.text.slice(left, cut.index).trim(),
+      right == null ? '' : result.text.slice(cut.index, right).trim()];
     for (const [i, original] of [a, b].entries()) {
       const next = candidate[i];
       // Keep a trusted standalone reading. A replacement needs both an

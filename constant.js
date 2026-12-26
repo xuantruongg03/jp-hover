@@ -140,7 +140,7 @@
     };
 
     function nativeCaption(model) {
-        return model === 'native-ja' || model === 'native-clean';
+        return model === 'native-ja' || model === 'native-clean' || model === 'native-raw';
     }
 
     // Automatic sessions must never send a video's audio or text to a remote service.

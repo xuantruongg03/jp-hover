@@ -1002,10 +1002,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.action === 'LIVE_CAPTION_SCAN_PART') {
       // Only the active video can send bounded PCM. The selected model,
       // never the page, decides between a worker and the loopback helper.
-      if (msg.clean && cfg.whisperBrowserModel !== 'native-clean') return false;
+      if (msg.clean && !['native-ja', 'native-clean'].includes(cfg.whisperBrowserModel)) return false;
       if (!state.scanning || typeof msg.pcm !== 'string' || msg.pcm.length > 300000) return false;
       chrome.runtime.sendMessage({
-        target: 'offscreen', action: 'OFFSCREEN_SCAN_PART', pcm: msg.pcm, clean: msg.clean === true
+        target: 'offscreen', action: 'OFFSCREEN_SCAN_PART', pcm: msg.pcm, clean: msg.clean === true, wasMusic: msg.wasMusic === true
       }).then(sendResponse, () => sendResponse({ error: 'Không liên lạc được với Whisper.' }));
       return true;
     }
