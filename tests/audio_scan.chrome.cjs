@@ -16,7 +16,10 @@ const assert = require('node:assert/strict');
     await doc.goto('chrome-extension://' + id + '/offscreen/offscreen.html');
     await doc.evaluate(() => {
       window.ctx = new AudioContext();
-      navigator.mediaDevices.getUserMedia = async () => ctx.createMediaStreamDestination().stream;
+      // A detached destination can be collected while Chrome is still
+      // connecting the worklet, ending its track in the middle of startup.
+      window.destination = ctx.createMediaStreamDestination();
+      navigator.mediaDevices.getUserMedia = async () => destination.stream;
       window.tones = [];
       window.pendingTranslation = new Promise(resolve => { window.finishDownload = resolve; });
       BrowserCaption.prototype.prepareTranslation = async () => {};
@@ -38,7 +41,14 @@ const assert = require('node:assert/strict');
     });
     // This test owns a simulated live session. The automatic no-capture
     // startup path is exercised separately in caption_start.chrome.cjs.
-    await sw.evaluate(() => chrome.storage.local.set({ jpSettings: { whisperAutoYouTube: false } }));
+    // Wait for onInstalled to finish writing the initial settings. Otherwise
+    // its default auto-start can replace this fixture's simulated capture.
+    await doc.waitForFunction(async () => !!(await chrome.storage.local.get('jpSettings')).jpSettings,
+      null, { timeout: 6000 });
+    await sw.evaluate(async () => {
+      const { jpSettings } = await chrome.storage.local.get('jpSettings');
+      await chrome.storage.local.set({ jpSettings: { ...jpSettings, whisperAutoYouTube: false } });
+    });
     const p = await ctx.newPage();
     p.setDefaultTimeout(12000);
     p.on('pageerror', err => console.log(err.message));
@@ -73,6 +83,8 @@ const assert = require('node:assert/strict');
       await new Promise(r => v.onseeked = r);
     }, automatic);
     await sw.evaluate(async automatic => {
+      const { jpSettings } = await chrome.storage.local.get('jpSettings');
+      if (jpSettings.whisperAutoYouTube !== false) throw Error('fixture lost its auto-start opt-out');
       const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
       const config = { whisperPreset:'browser', whisperUseTimeline:automatic, whisperShowTranslation:true,
         whisperBrowserTranslation:'local', whisperDirection:'ja-vi', whisperShowFurigana:false };

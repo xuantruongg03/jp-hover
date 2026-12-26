@@ -2,6 +2,8 @@
 
 ## Kết luận
 
+**Bản 2.3.0** bổ sung [ZYNO Local và lọc nhạc nền tùy chọn](local-backend.md). Backend chạy trên máy của người học, dùng CPU. Đã đo cả đọc trước và thu âm tab thật trên Chrome. Có tiếng nhạc, tiếng nói chồng hoặc khi phải thu trực tiếp, phụ đề vẫn có thể trễ hoặc dịch sai.
+
 **Bản 2.2.4 chưa đạt mục tiêu một giây.** Ở hai hội thoại mới chưa dùng chỉnh mã, câu đầu trễ 1,72 và 2,57 giây. Bản này sửa lỗi mất đầu video khi trình phát nạp nhiều gói ngắn cùng lúc, tách lời nói tốt hơn khi có tiếng nền và cho phép dùng lại mô hình giữa các video. Các câu cần M2M100 vẫn có thể vượt một giây ngay cả khi nạp sẵn. Đã thử trên Chrome 159 bằng âm thanh cục bộ. Proxy Cloud chặn cả YouTube lẫn Hugging Face trước khi tải trang. [Xem cách đo và những trường hợp còn sai](#kiểm-thử-224).
 
 **Bản 2.2.3** giữ được ý chính ở **17/22 dòng** trong hai bản thu đã dùng để phát triển, so với **11/22** ở bản 2.2.2. Đây là tự đánh giá thủ công. Trong hai lần mở thẳng trang phát thử sau khi chuẩn bị mô hình trên máy, câu đầu trễ 354 ms và 488 ms. Vẫn có trường hợp vượt một giây khi chưa nạp mô hình hoặc phải sinh câu bằng M2M100. Chưa xác minh được trên [video người dùng gửi](https://www.youtube.com/watch?v=bGSIxgnNITk).

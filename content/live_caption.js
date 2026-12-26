@@ -563,7 +563,7 @@
         ? 'Bỏ bản chép lời đã tạo và trở lại chế độ tự động'
         : 'Đọc âm thanh đã nạp sẵn trong lúc xem, tối đa 60 phút. Video vẫn phát bình thường.';
       const fixed = this.config.whisperPreset === 'browser' &&
-        (this.config.whisperBrowserModel === 'sense-ja' || this.config.whisperBrowserTranslation === 'phrases');
+        (this.config.whisperBrowserModel === 'sense-ja' || JPConstants.nativeCaption(this.config.whisperBrowserModel) || this.config.whisperBrowserTranslation === 'phrases');
       for (const button of this.shadow.querySelectorAll('.jp-lc-dir-btn, #jp-lc-trans-btn, #jp-lc-pause-btn')) {
         button.disabled = (scanning && !this.timeline.scanner.automatic) || (fixed && button.hasAttribute('data-dir'));
       }
@@ -754,7 +754,7 @@
         this.metaLine.dataset.start = segment.start ?? '';
         this.metaLine.dataset.end = segment.end ?? '';
         this.metaLine.dataset.pending = String(Boolean(segment.pending));
-        if (segment.latencyMs) parts.push(`${this.config.whisperBrowserModel === 'sense-ja' && this.config.whisperPreset === 'browser' ? 'SenseVoice' : 'Whisper'} ${segment.latencyMs} ms`);
+        if (segment.latencyMs) parts.push(`${(this.config.whisperBrowserModel === 'sense-ja' || JPConstants.nativeCaption(this.config.whisperBrowserModel)) && this.config.whisperPreset === 'browser' ? 'SenseVoice' : 'Whisper'} ${segment.latencyMs} ms`);
         if (segment.speechEndedAt) {
           segment.displayMs ??= Math.max(0, Date.now() - segment.speechEndedAt);
           parts.push(`Trễ từ cuối đoạn ${segment.displayMs} ms`);

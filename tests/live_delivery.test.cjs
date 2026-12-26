@@ -24,7 +24,7 @@ function session() {
   };
   const run = (file, suffix = '') => vm.runInNewContext(
     fs.readFileSync(path.join(__dirname, '..', file), 'utf8') + suffix,
-    { window, document: { hidden: true, addEventListener() {} }, chrome, CaptionTimeline: class {} });
+    { window, JPConstants: require('../constant.js'), document: { hidden: true, addEventListener() {} }, chrome, CaptionTimeline: class {} });
   const state = run('background.js', '\nliveCaptionState');
   Object.assign(state, {
     startedAt: 347, tabId: 4, active: true,

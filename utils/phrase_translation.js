@@ -27,6 +27,8 @@
     水: 'nước', お水: 'nước', お茶: 'trà', コーヒー: 'cà phê', 牛乳: 'sữa', パン: 'bánh mì',
     朝御飯: 'bữa sáng', 昼御飯: 'bữa trưa', 晩御飯: 'bữa tối',
     机: 'bàn học', テーブル: 'bàn', ベッド: 'giường', 戸: 'cửa', ドア: 'cửa',
+    スカート: 'chân váy', ズボン: 'quần dài', ワンピース: 'váy liền', 帽子: 'mũ', セーター: 'áo len',
+    ジャケット: 'áo khoác', Tシャツ: 'áo thun', マフラー: 'khăn quàng cổ', 服: 'quần áo',
     シャツ: 'áo sơ mi', 上着: 'áo khoác ngoài', 靴下: 'tất', 靴: 'giày', コート: 'áo khoác',
     夏休み: 'kỳ nghỉ hè', 冬休み: 'kỳ nghỉ đông', 春休み: 'kỳ nghỉ xuân',
     誕生日: 'sinh nhật', 会議: 'cuộc họp', テスト: 'bài kiểm tra', 試験: 'kỳ thi',
@@ -70,7 +72,7 @@
     いくらですか: 'Bao nhiêu tiền?', これはいくらですか: 'Cái này bao nhiêu tiền?',
     どうぞ: 'Xin mời.', じゃあ: 'Vậy thì…', また明日: 'Hẹn mai gặp lại.',
     もう一度言ってください: 'Xin hãy nói lại một lần nữa.', ゆっくり話してください: 'Xin hãy nói chậm lại.',
-    いいですね: 'Hay quá nhỉ.', そうですね: 'Đúng vậy.', お願いします: 'Nhờ bạn nhé.',
+    そうですか: 'Vậy à?', いいですね: 'Hay quá nhỉ.', そうですね: 'Đúng vậy.', お願いします: 'Nhờ bạn nhé.',
     いい天気ですね: 'Thời tiết đẹp nhỉ.', いい天気です: 'Thời tiết đẹp.'
   }));
 
@@ -103,6 +105,12 @@
   // Speech recognition can include a listener's short response in a cue.
   // Only translate it if the entire remaining utterance is understood.
   function withResponses(phrase, question) {
+    const greeting = /^(こんにちは|こんばんは|おはようございます)[、。]?(どうぞ|いらっしゃいませ|お元気ですか)$/u.exec(phrase);
+    if (greeting) {
+      const hello = { こんにちは: 'Xin chào.', こんばんは: 'Chào buổi tối.', おはようございます: 'Chào buổi sáng.' };
+      const tail = { どうぞ: 'Xin mời.', いらっしゃいませ: 'Xin chào quý khách.', お元気ですか: 'Bạn có khỏe không?' };
+      return hello[greeting[1]] + ' ' + tail[greeting[2]];
+    }
     const response = { はい: 'Vâng', うん: 'Ừ', えと: 'Ừm', えっと: 'Ừm', ええ: 'Vâng' };
     const leading = /^(はい|うん|えっ?と|ええ)[、。]/u.exec(phrase);
     const trailing = /。(はい|うん|ええ)$/u.exec(phrase);
@@ -388,7 +396,46 @@
     return sentence(noun + ' ' + (adj[2] === 'くない' ? 'không ' : '') + value + tail, ask);
   }
 
+  // Keep the garment, colour and verb together. Japanese distinguishes
+  // wearing hats (かぶる), shoes/trousers (履く) and tops (着る).
+  function clothing(text, question) {
+    if (question) return '';
+    const request = /^(どうぞ、?)?(かぶって|被って|着て|脱いで|試着して)ください$/u.exec(text);
+    if (request) {
+      const verb = { かぶって: 'đội', 被って: 'đội', 着て: 'mặc vào', 脱いで: 'cởi ra', 試着して: 'mặc thử' };
+      return (request[1] ? 'Mời bạn ' : 'Xin hãy ') + verb[request[2]] + '.';
+    }
+    const order = /^(そうですか[?。、]?|どうぞ[。、]?)?(?:あの、|あの(?=この|その))?(この|その|あの)?(赤い|白い|青い|黒い|黄色い|茶色い|緑の|紫の|ピンクの)?(の|スカート|ズボン|ワンピース|帽子|セーター|ジャケット|Tシャツ|シャツ|コート|上着|靴下|靴|マフラー|服)(を|も)、?(見|買い|着|かぶり|被り|履き|脱ぎ|試着し)(たいです|たくないです|ます|ました)(ね)?$/u.exec(text);
+    if (!order) return '';
+    const [, intro, which, color, item, particle, stem, form, soft] = order;
+    if (item === 'の' && (!color || color.endsWith('の'))) return '';
+    const colors = { 赤い: 'đỏ', 白い: 'trắng', 青い: 'xanh', 黒い: 'đen', 黄色い: 'vàng',
+      茶色い: 'nâu', 緑の: 'xanh lá', 紫の: 'tím', ピンクの: 'hồng' };
+    const verbs = { 見: 'xem', 買い: 'mua', 着: 'mặc', かぶり: 'đội', 被り: 'đội',
+      履き: item === 'ズボン' ? 'mặc' : 'mang', 脱ぎ: 'cởi', 試着し: 'mặc thử' };
+    const noun = (item === 'の' ? 'cái' : objects.get(item)) + (color ? ' màu ' + colors[color] : '') +
+      (which ? ' ' + demonstrative[which] : '');
+    const lead = !intro ? '' : intro.startsWith('どうぞ') ? 'Xin mời. ' : 'Vậy à? ';
+    return lead + 'Tôi ' + (particle === 'も' ? 'cũng ' : '') + forms.get(form) +
+      verbs[stem] + ' ' + noun + (soft ? ' nhé.' : '.');
+  }
+
   function schedule(text, question) {
+    // Relative months are not month numbers. Require a known place and
+    // an explicit predicate. Never infer a day from a duration.
+    const stay = /^(?:私は)?(先月|今月|来月)の([一二三四五六七八九十\d]{1,3})日(から|まで)、?(.+?)に(います|いました|住んでいます)(か)?$/u.exec(text);
+    if (stay) {
+      const [, month, number, particle, where, predicate, ka] = stay;
+      const day = calendarDays.get(number);
+      if (!(day > 0 && day <= 31) || !places.has(where) || /^(どこ|何処)$/u.test(where)) return '';
+      const ask = question || !!ka;
+      const past = predicate === 'いました' || (month === '先月' && particle === 'から');
+      const verb = predicate === '住んでいます' ? 'sống ở' : 'ở';
+      const time = { 先月: 'tháng trước', 今月: 'tháng này', 来月: 'tháng sau' };
+      return sentence((ask ? 'bạn ' : 'tôi ') + (past ? 'đã ' : month === '来月' ? 'sẽ ' : '') +
+        verb + ' ' + places.get(where) + (particle === 'から' ? ' từ' : ' đến') +
+        ' ngày ' + day + ' ' + time[month] + (ask ? ' phải không' : ''), ask);
+    }
     // Reuse the kanji digit table without allowing impossible calendar days.
     const date = /^(?:私は)?([一二三四五六七八九十\d]{1,3})月([一二三四五六七八九十\d]{1,3})日です(か)?$/u.exec(text);
     if (date) {
@@ -428,7 +475,7 @@
     if (event) return event;
     const description = describeItem(phrase, question);
     if (description) return description;
-    const choice = choices(phrase, question);
+    const choice = choices(phrase, question) || clothing(phrase, question);
     if (choice) return choice;
     const personLine = introductions(phrase, question) || reportedSpeech(phrase, question);
     if (personLine) return personLine;

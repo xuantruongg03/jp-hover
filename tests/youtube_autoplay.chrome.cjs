@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const [modelDir, audio, ...following] = process.argv.slice(2);
+const native = ['native-ja', 'native-clean'].includes(modelDir);
 const online = audio?.startsWith('https://www.youtube.com/watch?');
 if (following.length && (online || following.some(file => /^https?:/u.test(file)))) {
   throw new Error('Run each public URL separately, without local media fixtures.');
@@ -31,16 +32,25 @@ async function main() {
     const { id } = await cdp.send('Extensions.loadUnpacked', { path: process.cwd() });
     sw = ctx.serviceWorkers().find(w => w.url().includes(id)) || await ctx.waitForEvent('serviceworker');
     const setup = await ctx.newPage();
-    await setup.goto('chrome-extension://' + id + '/popup/models.html#sense-ja');
-    await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Chưa lưu'));
-    await setup.locator('#files').setInputFiles(['model.int8.onnx', 'tokens.txt'].map(n => path.resolve(modelDir, n)));
-    await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Đã lưu'));
-    await require('./import_translation.cjs')(setup);
-    await sw.evaluate(async standby => {
+    if (!native) {
+      await setup.goto('chrome-extension://' + id + '/popup/models.html#sense-ja');
+      await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Chưa lưu'));
+      await setup.locator('#files').setInputFiles(['model.int8.onnx', 'tokens.txt'].map(n => path.resolve(modelDir, n)));
+      await setup.waitForFunction(() => document.querySelector('#status').textContent.includes('Đã lưu'));
+      await require('./import_translation.cjs')(setup);
+    } else {
+      assert.ok(!process.env.STANDBY_MS && !process.env.WAIT_READY, 'Start the native process before this test');
+      await setup.goto('chrome-extension://' + id + '/popup/popup.html');
+      await setup.locator('#whisper-browser-model').selectOption(modelDir, { force: true });
+      await setup.waitForFunction(async selected =>
+        (await chrome.storage.local.get('jpSettings')).jpSettings.whisperBrowserModel === selected, modelDir);
+      await setup.waitForFunction(() => document.querySelector('#native-state').textContent.includes('sẵn sàng'), null, { timeout: 5000 });
+    }
+    await sw.evaluate(async ({ standby, model }) => {
       const { jpSettings } = await chrome.storage.local.get('jpSettings');
-      await chrome.storage.local.set({ jpSettings: { ...jpSettings, whisperBrowserModel: 'sense-ja',
+      await chrome.storage.local.set({ jpSettings: { ...jpSettings, whisperBrowserModel: model,
         whisperStandby: standby, whisperShowFurigana: false, whisperBrowserTranslation: 'local', whisperDirection: 'ja-vi' } });
-    }, Boolean(process.env.STANDBY_MS || process.env.WAIT_READY));
+    }, { standby: Boolean(process.env.STANDBY_MS || process.env.WAIT_READY), model: native ? modelDir : 'sense-ja' });
     await setup.close();
     if (process.env.STANDBY_MS || process.env.WAIT_READY) {
       // A separate readiness benchmark. Never wait after opening the video.
@@ -80,7 +90,7 @@ async function main() {
       const after = await sw.evaluate(async () => (await chrome.runtime.getContexts({
         contextTypes: ['OFFSCREEN_DOCUMENT']
       }))[0]?.documentId);
-      assert.equal(after, before, 'Changing videos reloaded the offscreen document');
+      if (!native) assert.equal(after, before, 'Changing videos reloaded the offscreen document');
     }
   } finally { await ctx.close(); }
 

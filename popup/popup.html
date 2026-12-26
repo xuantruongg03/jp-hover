@@ -212,7 +212,7 @@
             <label class="anki-label" for="select-whisper-preset">Nhận diện giọng nói</label>
             <div class="select-wrapper">
               <select id="select-whisper-preset" class="custom-select" style="width: 100%;">
-                <option value="browser" selected>Trong trình duyệt · Không cần máy chủ</option>
+                <option value="browser" selected>Trong trình duyệt · Có thể dùng ZYNO Local</option>
                 <option value="openai">faster-whisper-server / Speaches (Port 8000)</option>
                 <option value="whispercpp">whisper.cpp server (/inference - Port 8080)</option>
                 <option value="custom">Tùy chỉnh URL khác (localhost)</option>
@@ -226,6 +226,8 @@
                 <label class="anki-label" for="whisper-browser-model">Mô hình</label>
                 <select id="whisper-browser-model" class="custom-select">
                   <option value="sense-ja">SenseVoice · Chỉ tiếng Nhật · CPU</option>
+                  <option value="native-ja">ZYNO Local · Nhật → Việt</option>
+                  <option value="native-clean">ZYNO Local · Nhật → Việt · Lọc nhạc nền</option>
                   <option value="tiny" selected>Tiny · Chuẩn</option>
                   <option value="short-tiny">Tiny nhanh · CPU</option>
                   <option value="short-base">Base nhanh · CPU</option>
@@ -240,8 +242,14 @@
                 </select>
               </div>
             </div>
+            <div id="native-options" hidden>
+              <p class="whisper-note">Dùng Python 3.11 hoặc 3.12. Chạy <code>python backend/start.py --install</code> lần đầu, các lần sau bỏ <code>--install</code>. Giữ cửa sổ lệnh mở. Tiện ích gửi bản sao âm thanh và câu cần dịch đến 127.0.0.1:17863. Lọc nền có thể làm mất giọng nhỏ. Âm thanh bạn nghe vẫn giữ nguyên.</p>
+              <p class="whisper-note" id="native-state" role="status"></p>
+            </div>
+            <div id="browser-model-guide">
             <p class="whisper-note">SenseVoice xử lý hội thoại Nhật trên CPU, cần nhập gói trước khi bật. Whisper tải từ Hugging Face vào bộ nhớ đệm. Có thể nhập thủ công Tiny nhanh (104 MB) hoặc Base nhanh (162 MB). Âm thanh ở trên máy.</p>
             <p class="whisper-note"><a id="local-models" href="models.html" target="_blank">Nhập hoặc xóa gói nghe ngoại tuyến</a> · <a href="models.html#m2m100" target="_blank">Cài bộ dịch M2M100</a></p>
+            </div>
             <label class="option-item">
               <span class="option-label">Tự chọn phụ đề và quét nền trên YouTube</span>
               <input type="checkbox" id="opt-whisper-timeline" checked>
@@ -256,7 +264,7 @@
               <input type="checkbox" id="opt-standby">
             </label>
             <p class="whisper-note" id="standby-state" role="status" hidden></p>
-            <p class="whisper-note">Nếu đã chọn SenseVoice và tự bật trên YouTube, chuẩn bị các gói đã cài ngay khi bật tùy chọn hoặc mở Chrome. Giữ chờ tối đa 10 phút, có thể dùng hơn 1 GB RAM. Không thu âm lúc chờ.</p>
+            <p class="whisper-note" id="standby-hint">Nếu đã chọn SenseVoice và tự bật trên YouTube, chuẩn bị các gói đã cài ngay khi bật tùy chọn hoặc mở Chrome. Giữ chờ tối đa 10 phút, có thể dùng hơn 1 GB RAM. Không thu âm lúc chờ.</p>
             <label class="option-item">
               <span class="option-label">Cho phép dùng phụ đề Việt tự dịch của YouTube</span>
               <input type="checkbox" id="opt-youtube-translation">
@@ -1004,6 +1012,7 @@
   <script src="../data/dictionary_expanded.js"></script>
   <script src="../data/dictionary.js"></script>
   <script src="../content/engine.js"></script>
+  <script src="../utils/loopback.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

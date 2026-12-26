@@ -126,10 +126,26 @@
     }
 
     if (timelineActive) return;
+    if (browserCaption?.denoise) {
+      const generation = captureGeneration;
+      browserCaption.filterLive(pcm16k, now, generation, (samples, energy, captured) => {
+        if (generation === captureGeneration) processVoice(samples, energy, captured);
+      }, error => {
+        if (generation === captureGeneration) chrome.runtime.sendMessage({
+          action: 'OFFSCREEN_CAPTURE_ERROR', error: error.message, fatal: true
+        }).catch(() => {});
+      });
+      return;
+    }
+    processVoice(pcm16k, rms, now);
+  }
+
+  function processVoice(pcm16k, rms, now) {
     const silenceThreshold = Math.max(0.003, Math.min(0.1, Number(activeConfig.whisperSilenceThreshold) || 0.012));
     // Japanese endings and short particles can fall well below the onset
     // threshold. Keep following quiet syllables once the speaker starts.
-    const sense = browserCaption && activeConfig.whisperBrowserModel === 'sense-ja';
+    const sense = browserCaption && (activeConfig.whisperBrowserModel === 'sense-ja' ||
+      globalThis.JPConstants?.nativeCaption?.(activeConfig.whisperBrowserModel));
     const release = sense && isSpeaking ? silenceThreshold * 0.23 : silenceThreshold;
     if (rms >= release) {
       lastVoiceAt = now;
@@ -348,7 +364,8 @@
   let standby = null;
   let standbyTimer;
   function createBrowserCaption(config) {
-    const instance = new BrowserCaption(config, status => {
+    const Engine = globalThis.JPConstants?.nativeCaption?.(config.whisperBrowserModel) ? NativeCaption : BrowserCaption;
+    const instance = new Engine(config, status => {
       if (browserCaption === instance) {
         chrome.runtime.sendMessage({ action: 'OFFSCREEN_MODEL_STATUS', status }).catch(() => {});
       }
@@ -443,8 +460,9 @@
       throw new Error('Không tìm thấy luồng âm thanh trên tab này.');
     }
 
+    const stream = mediaStream;
     audioTrack.addEventListener('ended', () => {
-      if (isCapturing) {
+      if (isCapturing && mediaStream === stream) {
         stopCapture().then(() => {
           chrome.runtime.sendMessage({ action: 'OFFSCREEN_STREAM_ENDED' }).catch(() => {});
         });
@@ -626,10 +644,11 @@
     }
 
     if (audioCtx) {
-      try {
-        await audioCtx.close();
-      } catch (_) {}
+      const previous = audioCtx;
       audioCtx = null;
+      try {
+        await previous.close();
+      } catch (_) {}
     }
   }
 
@@ -719,6 +738,21 @@
         return false;
       }
       const bytes = Uint8Array.from(atob(msg.pcm), ch => ch.charCodeAt(0));
+      if (msg.clean) {
+        if (!browserCaption.denoise || !bytes.length || bytes.length % 2) {
+          sendResponse({ cancelled: true });
+          return false;
+        }
+        const generation = captureGeneration;
+        browserCaption.clean(new Int16Array(bytes.buffer)).then(samples => {
+          if (generation !== captureGeneration) return sendResponse({ cancelled: true });
+          const data = new Uint8Array(samples.buffer);
+          let binary = '';
+          for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192));
+          sendResponse({ pcm: btoa(binary) });
+        }, err => sendResponse({ error: err.message }));
+        return true;
+      }
       const pcm = Float32Array.from(new Int16Array(bytes.buffer), sample => sample / 32768);
       pendingQueue.push({ pcm, generation: captureGeneration, respond: sendResponse });
       drainQueue();

@@ -139,6 +139,10 @@
         decks: [...CONFIG.DEFAULT_DECKS]
     };
 
+    function nativeCaption(model) {
+        return model === 'native-ja' || model === 'native-clean';
+    }
+
     // Automatic sessions must never send a video's audio or text to a remote service.
     function autoYouTubeEnabled(settings = {}) {
         return settings.enabled !== false && settings.whisperUseTimeline !== false &&
@@ -157,6 +161,7 @@
     }
 
     return {
+        nativeCaption,
         autoYouTubeEnabled,
         youtubeWatchId,
         OFFICIAL_DOMAINS,

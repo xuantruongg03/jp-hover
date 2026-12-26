@@ -13,7 +13,9 @@ class AudioTranscriptScan {
     this.preRoll = [];
     this.levels = [];
     this.levelSum = this.levelCount = this.noiseGate = 0;
-    this.sense = timeline.overlay.config.whisperBrowserModel === 'sense-ja';
+    const model = timeline.overlay.config.whisperBrowserModel;
+    this.denoise = model === 'native-clean';
+    this.sense = model === 'sense-ja' || globalThis.JPConstants?.nativeCaption?.(model);
     this.samples = this.quiet = 0;
     this.threshold = Math.max(0.003, Number(timeline.overlay.config.whisperSilenceThreshold) || 0.012);
     this.abort = new AbortController();
@@ -130,6 +132,32 @@ class AudioTranscriptScan {
     const right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : null;
     const limit = Math.min(left.length, Math.floor((this.end - start) * 16000));
     const offset = Math.max(0, Math.round((this.cursor - start) * 16000));
+    if (!this.denoise) return this.consumeFrames(left, right, start, offset, limit);
+    // Filter the analysis copy before detecting pauses. Do not alter the player.
+    // Bound IPC even for a long local File and retain a little filter context.
+    for (let i = offset; i < limit && !this.done; i += 64000) {
+      const stop = Math.min(i + 64000, limit);
+      const mono = left.slice(i, stop);
+      if (right) {
+        for (let j = 0; j < mono.length; j++) mono[j] = (mono[j] + right[i + j]) / 2;
+      }
+      const at = start + i / 16000;
+      const prefix = this.filterTail && Math.abs(this.filterEnd - at) < 0.05 ? this.filterTail : [];
+      const input = new Float32Array(prefix.length + mono.length);
+      input.set(prefix);
+      input.set(mono, prefix.length);
+      const result = await this.sendPcm(input, at, start + stop / 16000, true);
+      if (this.done || !result) return;
+      const bytes = Uint8Array.from(atob(result.pcm), c => c.charCodeAt(0));
+      if (bytes.length !== input.length * 2) throw Error('Sai độ dài âm thanh đã lọc.');
+      this.filterTail = input.slice(-3200);
+      this.filterEnd = start + stop / 16000;
+      const clean = Float32Array.from(new Int16Array(bytes.buffer, prefix.length * 2), x => x / 32768);
+      await this.consumeFrames(clean, null, at, 0, clean.length, mono);
+    }
+  }
+
+  async consumeFrames(left, right, start, offset, limit, original) {
     // Split on speech pauses, preserving a partial phrase across packet boundaries.
     for (let i = offset; i < limit && !this.done; i += 320) {
       const frame = left.slice(i, Math.min(i + 320, limit));
@@ -137,7 +165,12 @@ class AudioTranscriptScan {
         for (let j = 0; j < frame.length; j++) frame[j] = (frame[j] + right[i + j]) / 2;
       }
       this.cursor = start + (i + frame.length) / 16000;
-      const rms = ZynoAudioUtils.computeRms(frame);
+      // GTCRN finds pauses under music but can also erase weak consonants.
+      // Detect on its output. Keep most of the original signal for SenseVoice.
+      const rms = ZynoAudioUtils.computeRms(frame) * (original ? 1.45 : 1);
+      if (original) {
+        for (let j = 0; j < frame.length; j++) frame[j] = frame[j] * 0.2 + original[i + j] * 0.8;
+      }
       const dialogue = this.automatic && this.sense;
       if (dialogue) this.observeNoise(rms);
       const release = this.sense ? Math.max(this.threshold * 0.23, this.noiseGate) : this.threshold;
@@ -219,7 +252,11 @@ class AudioTranscriptScan {
     if (previous && previous.row === this.rows[firstRow - 1]) await this.refine(previous, current);
   }
 
-  async recognize(samples, start, end) {
+  recognize(samples, start, end) {
+    return this.sendPcm(samples, start, end, false);
+  }
+
+  async sendPcm(samples, start, end, clean) {
     const bytes = new Uint8Array(Int16Array.from(samples, x => Math.round(Math.max(-1, Math.min(1, x)) * 32767)).buffer);
     let binary = '';
     for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -227,7 +264,7 @@ class AudioTranscriptScan {
     let result;
     do {
       if (!this.video.paused && this.video.currentTime > end + 0.2 && !this.keepOpening(start)) return;
-      result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm });
+      result = await chrome.runtime.sendMessage({ action: 'LIVE_CAPTION_SCAN_PART', session: this.session, pcm, clean });
       if (result?.retry) await this.wait(80);
       if (this.done) return;
     } while (result?.retry);

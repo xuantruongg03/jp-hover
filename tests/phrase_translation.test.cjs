@@ -190,3 +190,23 @@ test('short topic questions consult a single noun, without guessing a missing ve
     assert.equal(await translate.nounQuestion(text, lookup), '');
   }
 });
+
+test('relative dates retain day, month, place and start or end of stay', () => {
+  assert.equal(translate('はい、先月の10日からここにいます。'), 'Vâng, tôi đã ở đây từ ngày 10 tháng trước.');
+  assert.equal(translate('来月の二十六日まで京都にいますか？'), 'Bạn sẽ ở Kyoto đến ngày 26 tháng sau phải không?');
+  assert.equal(translate('今月の３日から大阪に住んでいます。'), 'Tôi sống ở Osaka từ ngày 3 tháng này.');
+  for (const bad of ['先月の32日からここにいます。', '先月の十日間ここにいます。', '今月の2日からどこにいますか']) {
+    assert.equal(translate(bad), '');
+  }
+});
+
+test('shopping keeps garment, colour, demonstrative and verb across short replies', () => {
+  assert.equal(translate('その緑の帽子も買いたいです。'), 'Tôi cũng muốn mua mũ màu xanh lá đó.');
+  assert.equal(translate('あの白いのをかぶりたくないです。'), 'Tôi không muốn đội cái màu trắng kia.');
+  assert.equal(translate('はい、どうぞコートを脱ぎますね。'), 'Vâng, xin mời. Tôi cởi áo khoác nhé.');
+  assert.equal(translate('この赤いスカートを見たいです。'), 'Tôi muốn xem chân váy màu đỏ này.');
+  assert.equal(translate('どうぞ、試着してください。'), 'Mời bạn mặc thử.');
+  for (const line of ['このスカートを見たいですが', '彼の黒い帽子を見たいです', 'あの青いのも買いたいですか？']) {
+    assert.equal(translate(line), '');
+  }
+});

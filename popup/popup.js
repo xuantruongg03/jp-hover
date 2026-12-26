@@ -458,29 +458,55 @@ document.addEventListener('DOMContentLoaded', () => {
     standbyPoll = setTimeout(refreshStandby, state?.speech && (!needsTranslation || state.translation) ? 5000 : 1000);
   }
 
+  let nativePoll, nativeVersion = 0;
+  async function checkNative(enabled, refresh = false) {
+    const version = ++nativeVersion;
+    clearTimeout(nativePoll);
+    if (!enabled) return;
+    const label = document.getElementById('native-state');
+    if (!refresh) label.textContent = 'Đang kiểm tra ZYNO Local…';
+    let status;
+    try {
+      const info = await localCaptionRequest('health');
+      status = 'ZYNO Local sẵn sàng · ' + info.model;
+    } catch (error) {
+      status = error.message;
+    }
+    if (version !== nativeVersion) return;
+    if (label.textContent !== status) label.textContent = status;
+    nativePoll = setTimeout(() => checkNative(true, true), 5000);
+  }
+
   function syncWhisperOptions() {
     const browser = selectWhisperPreset.value === 'browser';
+    const native = browser && JPConstants.nativeCaption(browserModel.value);
+    document.getElementById('native-options').hidden = !native;
+    document.getElementById('browser-model-guide').hidden = native;
+    checkNative(native);
+    if (native) browserTranslation.value = 'local';
     const sense = browser && browserModel.value === 'sense-ja';
     optStandby.disabled = !sense || !optWhisperTimeline.checked || !optAutoYouTube.checked ||
       browserTranslation.value === 'online';
+    optStandby.closest('label').hidden = native;
+    document.getElementById('standby-hint').hidden = native;
     refreshStandby();
-    const fixed = sense || (browser && browserTranslation.value === 'phrases');
+    const fixed = native || sense || (browser && browserTranslation.value === 'phrases');
     if (fixed) selectWhisperDirection.value = 'ja-vi';
     const japanese = selectWhisperDirection.value === 'ja-vi';
     browserTranslation.querySelector('[value="phrases"]').disabled = !japanese;
     document.getElementById('phrases-note').hidden = browserTranslation.value !== 'phrases';
     selectWhisperDirection.disabled = fixed;
     document.getElementById('local-models').href = 'models.html#' + browserModel.value;
-    browserDevice.closest('.anki-field').hidden = sense || browserModel.value.startsWith('short-');
+    browserDevice.closest('.anki-field').hidden = native || sense || browserModel.value.startsWith('short-');
     const local = browser && browserTranslation.value === 'local';
     btnTestWhisper.hidden = browser;
     document.getElementById('whisper-server-options').hidden = browser;
     document.getElementById('whisper-server-guide').hidden = browser;
     document.getElementById('whisper-browser-options').hidden = !browser;
-    document.getElementById('whisper-translation-options').hidden = !optWhisperTranslate.checked;
+    document.getElementById('whisper-translation-options').hidden = native || !optWhisperTranslate.checked;
     document.getElementById('whisper-language-pack').hidden = !local;
     optWhisperAiTrans.closest('label').hidden = local || !optWhisperTranslate.checked;
-    if (local && optWhisperTranslate.checked) checkLanguagePack(false);
+    if (local && !native && optWhisperTranslate.checked) checkLanguagePack(false);
     if (!isLiveCaptionActive) {
       whisperStatusBadge.textContent = browser ? 'Trên máy · Chưa bật' : 'Chưa kiểm tra';
       whisperStatusBadge.style.color = '';

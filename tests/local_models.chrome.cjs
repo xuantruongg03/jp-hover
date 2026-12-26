@@ -43,6 +43,18 @@ benchmark(async ({ ctx, sw }) => {
   await mode.selectOption('local', { force: true });
   assert.equal(await direction.isDisabled(), false);
   assert.equal(await page.locator('#whisper-browser-device').evaluate(el => el.closest('.anki-field').hidden), false);
+  await page.route('http://127.0.0.1:17863/health', route => route.abort());
+  await direction.selectOption('vi-ja', { force: true });
+  await mode.selectOption('online', { force: true });
+  await model.selectOption('native-clean', { force: true });
+  await page.waitForFunction(() => document.querySelector('#native-state').textContent.includes('start.py'));
+  assert.equal(await direction.isDisabled(), true);
+  assert.equal(await direction.inputValue(), 'ja-vi');
+  assert.equal(await mode.inputValue(), 'local');
+  assert.equal(await page.locator('#browser-model-guide').evaluate(el => el.hidden), true);
+  await model.selectOption('tiny', { force: true });
+  assert.equal(await page.locator('#native-options').evaluate(el => el.hidden), true);
+  assert.equal(await direction.isDisabled(), false);
   await page.goto(manage);
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'Chưa lưu gói này.');
   const fake = name => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('wrong file') });

@@ -245,7 +245,8 @@ async function stopSession(error = '', leavingVideo = false) {
 
 function japaneseOnly(config) {
   return config.whisperPreset === 'browser' &&
-    (config.whisperBrowserModel === 'sense-ja' || config.whisperBrowserTranslation === 'phrases');
+    (config.whisperBrowserModel === 'sense-ja' || globalThis.JPConstants?.nativeCaption?.(config.whisperBrowserModel) ||
+      config.whisperBrowserTranslation === 'phrases');
 }
 
 function startLiveCaptionForTab(tabId, overrideConfig = {}, auto = null) {
@@ -298,6 +299,9 @@ async function startSession(tabId, overrideConfig, auto) {
   };
 
   try {
+    if (config.whisperPreset === 'browser' && JPConstants.nativeCaption(config.whisperBrowserModel)) {
+      config.whisperBrowserTranslation = 'local';
+    }
     if (japaneseOnly(config)) {
       config.whisperDirection = 'ja-vi';
     }
@@ -342,7 +346,8 @@ async function startSession(tabId, overrideConfig, auto) {
     liveCaptionState.startedAt = Date.now();
     liveCaptionState.lastError = '';
     liveCaptionState.modelStatus = config.whisperPreset === 'browser'
-      ? (config.whisperBrowserModel === 'sense-ja' ? 'Đang nạp SenseVoice…' : 'Đang nạp Whisper…') : '';
+      ? (JPConstants.nativeCaption(config.whisperBrowserModel) ? 'Đang kết nối ZYNO Local…' :
+        config.whisperBrowserModel === 'sense-ja' ? 'Đang nạp SenseVoice…' : 'Đang nạp Whisper…') : '';
     liveCaptionState.segmentSeq = 0;
     liveCaptionState.timeline = false;
     liveCaptionState.translationStatus = '';
@@ -610,6 +615,7 @@ function prepareLocalModels(requireOptIn) {
   return changeCaptionSession(async () => {
     const { jpSettings } = await chrome.storage.local.get('jpSettings');
     if (liveCaptionState.active || !jpSettings || !JPConstants.autoYouTubeEnabled(jpSettings)) return;
+    if (JPConstants.nativeCaption(jpSettings.whisperBrowserModel)) return;
     if (requireOptIn && !shouldStandBy(jpSettings)) return;
     const prepareTranslation = jpSettings.whisperShowTranslation !== false &&
       !['online', 'phrases'].includes(jpSettings.whisperBrowserTranslation);
@@ -696,7 +702,9 @@ async function translateLiveCaptionText(text, sourceLang, targetLang, config = {
 
   if (config.whisperPreset === 'browser' && config.whisperBrowserTranslation !== 'online') {
     const phrasesOnly = config.whisperBrowserTranslation === 'phrases';
-    const cacheKey = `${phrasesOnly ? 'phrases' : 'local'}:${sourceLang}->${targetLang}:${clean}`;
+    const native = globalThis.JPConstants?.nativeCaption?.(config.whisperBrowserModel);
+    const engine = native ? 'native' : phrasesOnly ? 'phrases' : 'local';
+    const cacheKey = `${engine}:${sourceLang}->${targetLang}:${clean}`;
     if (LIVE_TRANSLATION_CACHE.has(cacheKey)) return LIVE_TRANSLATION_CACHE.get(cacheKey);
     const session = liveCaptionState.startedAt;
     try {
@@ -733,6 +741,7 @@ async function translateLiveCaptionText(text, sourceLang, targetLang, config = {
         return out;
       }
       if (result?.error) {
+        if (native) return { warning: 'Kiểm tra kết nối ZYNO Local.' };
         console.warn('M2M100', result.error);
         if (result.retryPending) return { warning: 'Tải gói dịch bị gián đoạn. Sẽ thử lại khi có lời thoại sau 15 giây và đã có mạng.' };
         if (/memory|allocation|quota|storage/i.test(result.error)) {
@@ -740,6 +749,7 @@ async function translateLiveCaptionText(text, sourceLang, targetLang, config = {
         }
       }
     } catch (_) {}
+    if (native) return { warning: 'Kiểm tra kết nối ZYNO Local.' };
     return { warning: 'Không nạp được gói dịch. Mở cài đặt phụ đề → Cài bộ dịch M2M100 rồi bật lại phụ đề.' };
   }
 
@@ -990,11 +1000,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (!state.timeline || state.timelineDocument !== sender.documentId || state.paused) return false;
     if (msg.action === 'LIVE_CAPTION_SCAN_PART') {
-      // Only the active document can submit short, mono PCM clips. These are
-      // processed exclusively by the browser worker, never by a server.
+      // Only the active video can send bounded PCM. The selected model,
+      // never the page, decides between a worker and the loopback helper.
+      if (msg.clean && cfg.whisperBrowserModel !== 'native-clean') return false;
       if (!state.scanning || typeof msg.pcm !== 'string' || msg.pcm.length > 300000) return false;
       chrome.runtime.sendMessage({
-        target: 'offscreen', action: 'OFFSCREEN_SCAN_PART', pcm: msg.pcm
+        target: 'offscreen', action: 'OFFSCREEN_SCAN_PART', pcm: msg.pcm, clean: msg.clean === true
       }).then(sendResponse, () => sendResponse({ error: 'Không liên lạc được với Whisper.' }));
       return true;
     }
@@ -1033,6 +1044,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         nextCfg[key] = liveCaptionState.config[key];
       }
       if (japaneseOnly(nextCfg)) nextCfg.whisperDirection = 'ja-vi';
+      if (nextCfg.whisperPreset === 'browser' && JPConstants.nativeCaption(nextCfg.whisperBrowserModel)) {
+        nextCfg.whisperBrowserTranslation = 'local';
+        nextCfg.whisperDirection = 'ja-vi';
+      }
       if (['whisperDirection', 'whisperShowTranslation', 'whisperBrowserTranslation'].some(
         key => nextCfg[key] !== liveCaptionState.config[key])) {
         liveCaptionState.invalidThrough = liveCaptionState.segmentSeq;

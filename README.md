@@ -39,6 +39,8 @@ Khác biệt hoàn toàn với các phần mềm thương mại đắt đỏ (nh
 
 ### Phụ đề âm thanh Nhật ⇄ Việt
 
+**ZYNO Local 2.3.0 · Nhật → Việt trên CPU**. Nếu cần giảm trễ câu đầu hoặc thử lọc nhạc nền, mở thư mục dự án và chạy `python backend/start.py --install` với Python 3.11 hoặc 3.12. Lần đầu tải khoảng 1,77 GB dữ liệu mô hình. Chờ báo sẵn sàng và giữ cửa sổ lệnh mở. Dừng phụ đề, vào **Trong trình duyệt → Mô hình → ZYNO Local · Nhật → Việt**. Chỉ chọn **Lọc nhạc nền** khi tiếng nền làm dính câu. Các lần sau bỏ `--install`. Chế độ chạy hoàn toàn trong Chrome vẫn dùng được độc lập. [Hướng dẫn cài, quyền riêng tư và kết quả thử](docs/local-backend.md).
+
 **Nghe tiếng Nhật trên CPU khi không truy cập được Hugging Face** — Dừng phụ đề rồi mở **Trong trình duyệt → Nhập hoặc xóa gói nghe ngoại tuyến**. Chọn SenseVoice, tải gói từ liên kết trong trang, giải nén rồi nhập cùng lúc `model.int8.onnx` và `tokens.txt`. Chọn **SenseVoice · Chỉ tiếng Nhật · CPU** và **Mẫu câu Nhật → Việt** để luyện câu cơ bản. Chế độ này không tải bộ dịch. Với hội thoại tự do, chọn **Trên máy · Tự động** và bật **Dịch**. Nếu không có gói Chrome, mở **Cài bộ dịch M2M100 → Tải và lưu gói dịch**. Giữ trang cài đặt mở cho tới khi báo đã lưu rồi bật lại phụ đề. Sáu tệp dữ liệu từ GitHub (khoảng 640 MB) được kiểm tra SHA-256 trước khi lưu trong trình duyệt. Có thể tải từng tệp và nhập cùng lúc nếu trình duyệt không tải tự động được. [Kết quả thử trên Chrome](docs/live-audio.md) cho thấy 27/27 câu bài tập dưới một giây, còn hội thoại tự do vẫn thiếu nhiều bản dịch khi chưa có bộ dịch máy.
 
 1. Trong popup, mở **Phụ đề âm thanh** và chọn **Trong trình duyệt**. Cài đặt mới dùng chế độ này. Nếu đã lưu cấu hình máy chủ, bạn có thể chuyển qua lại khi đã dừng thu âm.
